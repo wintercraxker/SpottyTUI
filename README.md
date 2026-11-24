@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/img/spotty_tui.png" alt="Spotty TUI" width="850">
+  <img src="assets/img/spotty_tuiv.png" alt="Spotty TUI" width="850">
 </p>
 
 <p align="center">
