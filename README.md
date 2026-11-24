@@ -1,7 +1,9 @@
 <p align="center">
   <img src="assets/img/spotty_tuiv.png" alt="Spotty TUI" width="850">
 </p>
-
+<p align="center">
+  <img src="assets/img/spotty_tuivv.png" alt="Spotty TUI" width="850">
+</p>
 <p align="center">
   <strong>Your music, your terminal.</strong>
   <br>
