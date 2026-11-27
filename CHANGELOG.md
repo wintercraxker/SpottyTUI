@@ -12,6 +12,8 @@
   session. Look for Discord IPC in supported Snap runtime locations.
 - Add contributor guides, issue templates, CI installation checks,
   x86_64 release archives and an Arch source recipe generator.
+- Refresh the capture gallery and demo from live playback. Verify embedded
+  startup assets after installation and remap build paths in release binaries.
 
 ## 0.13.0
 
