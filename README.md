@@ -101,10 +101,11 @@ setup, installation from Git, checksum-verified releases and Arch Linux.
 
 ## 〢 ⚡ Performance
 
-In the 0.13.0 comparison, Classic measured 13.04 MiB peak RSS and 0.02%
-of one CPU core over 45 seconds. Paused Classic produced no additional
-frames. See the [benchmark methodology and results](benchmarks/README.md)
-for the exact environment and longer runs.
+In the 30-minute Classic comparison, 0.14.0 averaged
+14.36 MiB sampled RSS and
+0.03% of one CPU core, with zero child processes.
+Paused Classic drew zero additional frames. See the
+[benchmark methodology and raw results](benchmarks/README.md).
 
 ## 〢 📚 Documentation
 

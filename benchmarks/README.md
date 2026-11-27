@@ -24,7 +24,7 @@ refer to Spotty's application cache. The operating-system page cache is
 left alone. Startup time ends when the target screen's first marker is
 received. Cache size is reported in bytes. `GetAll` counts include startup.
 Interaction times end when a distinct navigation or track marker is visible
-in the PTY. Sampled RSS is peak resident memory, including shared mappings.
+in the PTY. Sampled resident memory includes shared mappings.
 CPU is CPU time divided by elapsed wall time, where 100% means one logical
 core. Sampling uses Linux procfs with 150 ms spacing. PTY byte counts measure
 terminal traffic. Frame counts use the Ratatui Crossterm cursor-hide sequence
@@ -360,3 +360,41 @@ include the one-time title reveal. Paused Classic produced no additional
 frames. Startup blends share their PNG buffer and retain only the
 expressions needed for the current transition. The measured Classic
 sample still peaked 0.24 MiB higher over 45 seconds.
+
+## Spotty 0.13.0 and 0.14.0
+
+Both release binaries ran on the same Arch Linux desktop in separate
+private D-Bus sessions and 104 × 28 text PTYs. Each long sample ran for
+at least 1,800 seconds, with a track switch scheduled every 60 seconds.
+The long runs overlapped on the same host. The nine short cases took six
+seconds per sample. The three dedicated startup trials used two-second
+samples and alternated which version ran first.
+[Raw samples and binary SHA-256 digests](results-0.14.0.json).
+
+| Scenario | CPU, % of one core | Mean sampled RSS, MiB | Peak sampled RSS, MiB | Frames | Peak child count | Terminal bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold launcher | 0.00 → 0.00 | 13.80 → 14.19 | 13.80 → 14.19 | 14 → 14 | 0 → 0 | 2,988 → 3,015 |
+| Disconnected launcher | 0.00 → 0.00 | 10.61 → 11.00 | 10.61 → 11.00 | 8 → 8 | 0 → 0 | 945 → 978 |
+| Paused Classic | 0.00 → 0.00 | 13.56 → 13.73 | 13.56 → 13.73 | 0 → 0 | 0 → 0 | 0 → 0 |
+| Classic | 0.00 → 0.00 | 13.39 → 13.49 | 13.39 → 13.49 | 6 → 6 | 0 → 0 | 490 → 490 |
+| Spectrum | 0.33 → 0.50 | 13.22 → 13.57 | 13.22 → 13.57 | 6 → 7 | 1 → 1 | 490 → 627 |
+| Track changes | 0.17 → 0.17 | 14.40 → 14.69 | 14.43 → 14.71 | 9 → 12 | 0 → 0 | 11,982 → 12,319 |
+| Navigation | 0.00 → 0.17 | 10.74 → 11.06 | 10.74 → 11.06 | 13 → 13 | 0 → 0 | 21,641 → 21,787 |
+| Resize | 0.17 → 0.17 | 13.34 → 13.48 | 13.34 → 13.48 | 11 → 11 | 0 → 0 | 81,287 → 81,322 |
+| Integrations enabled, unconfigured | 0.17 → 0.17 | 13.44 → 13.70 | 13.44 → 13.70 | 6 → 6 | 0 → 0 | 490 → 490 |
+| Classic, 30 minutes | 0.03 → 0.03 | 14.09 → 14.36 | 14.12 → 14.39 | 1,958 → 1,959 | 0 → 0 | 161,475 → 161,698 |
+
+Each cell shows **0.13.0 → 0.14.0**. The first measured RSS in the long
+run was 13.27 → 13.46 MiB. The difference
+between the first and last 30-second mean was 0.86 → 0.93 MiB.
+Median time to the launcher was 3009.22 → 3009.05 ms, including the
+configured three-second presentation. Direct Classic medians were 5.52 → 5.38 ms.
+Paused Classic emitted zero frames and zero terminal bytes. The idle
+launcher counts include its one-time title animation. The long run
+is a stability sample with scheduled track changes.
+
+These measurements use a local playback fixture. Spectrum starts CAVA
+but the performance fixture supplies no live audio. The enabled
+integration case supplies no credentials or Discord application ID.
+Live CAVA was checked separately with a real recording. The distributed
+binaries use the same application source with build paths remapped.

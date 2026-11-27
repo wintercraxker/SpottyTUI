@@ -151,6 +151,7 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
     next_track = interval
     resizes = 0
     next_resize = 1
+    sampled_rss_total = sampled_rss_count = 0
     initial_samples = []
     final_samples = deque()
     try:
@@ -204,6 +205,8 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
                 main_cpu, rss, children = sample(proc.pid)
                 if rss:
                     last_rss = rss
+                    sampled_rss_count += 1
+                    sampled_rss_total += rss
                     if now - measurement <= 30:
                         initial_samples.append(rss)
                     final_samples.append((now, rss))
@@ -228,6 +231,7 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
         return dict(first_frame_ms=round(boot, 2), measured_seconds=round(elapsed, 2),
                     cpu_pct=round(100 * max(0, main_cpu - main_base) / CLOCK / elapsed, 2),
                     peak_sampled_rss_mib=round(peak / 2**20, 2),
+                    mean_sampled_rss_mib=round(sampled_rss_total / max(1, sampled_rss_count) / 2**20, 2),
                     first_sampled_rss_mib=round(first_rss / 2**20, 2),
                     last_sampled_rss_mib=round(last_rss / 2**20, 2),
                     rss_growth_mib=round((final_average - initial_average) / 2**20, 2),
