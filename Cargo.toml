@@ -1,6 +1,6 @@
 [package]
 name = "spotty-tui"
-version = "0.13.0"
+version = "0.14.0"
 default-run = "spotty-tui"
 edition = "2024"
 rust-version = "1.89"
@@ -16,6 +16,7 @@ include = [
     "/CHANGELOG.md", "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/SECURITY.md",
     "/benchmarks/README.md", "/benchmarks/run.py", "/benchmarks/results*.json",
     "/integrations/**", "/launch.sh", "/install.sh", "/packaging/PKGBUILD",
+    "/packaging/.SRCINFO", "/packaging/prepare-aur.sh", "/scripts/*.sh", "/scripts/check-project.py",
 ]
 
 [[bin]]
