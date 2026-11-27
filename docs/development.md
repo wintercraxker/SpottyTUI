@@ -5,7 +5,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 dbus-run-session -- cargo test --locked player::mpris::integration -- --ignored --test-threads=1
-cargo build --locked --release
+scripts/build-release.sh
 cargo package --locked
 ```
 
@@ -22,6 +22,8 @@ When reporting a regression, include the terminal and player versions,
 viewport dimensions, and reproduction steps. The
 [release workflow](https://github.com/wintercraxker/SpottyTUI/blob/main/.github/workflows/release-binary.yml) stages both
 commands for Linux and an Arch package, with checksums and release notes.
+The release build remaps paths in panic locations to keep workstation
+directories out of artifacts.
 A maintainer can publish a reviewed tag and upload those artifacts to a draft,
 then publish the draft when it has been reviewed and approved. The [Arch recipe](../packaging/PKGBUILD) builds from a
 local checkout. A distributable AUR recipe needs a tagged source URL and

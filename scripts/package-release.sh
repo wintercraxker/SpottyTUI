@@ -17,7 +17,23 @@ for command in spotty-tui spotty; do
     exit 1
   fi
 done
-cp LICENSE README.md CHANGELOG.md "$bundle/"
+cp LICENSE CHANGELOG.md "$bundle/"
+version=$("$bundle/spotty" --version)
+cat > "$bundle/README.txt" <<DOC
+$version
+Linux x86_64
+
+Start a player in your desktop session, then run ./spotty or ./spotty-tui.
+Run ./spotty doctor --sanitized to diagnose installation and D-Bus issues.
+Run ./spotty update --check to check for a published version.
+
+config.toml is an example with optional integrations disabled.
+completions/ contains completion definitions for both command names.
+Add the chosen installation's bin directory to PATH for bare commands.
+
+Source and documentation
+https://github.com/wintercraxker/SpottyTUI
+DOC
 cp config/example.toml "$bundle/config.toml"
 for command in spotty spotty-tui; do
   for shell in bash zsh fish; do
