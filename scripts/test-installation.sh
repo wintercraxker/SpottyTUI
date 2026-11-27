@@ -22,6 +22,7 @@ verify() {
       grep -F "$command" "$work/$command.$shell" >/dev/null
     done
   done
+  dbus-run-session -- python3 "$root/scripts/test-embedded-startup.py" "$expected/spotty"
   bash -c 'command -v spotty' | grep -Fx "$expected/spotty"
   if command -v zsh >/dev/null; then
     zsh -fc 'command -v spotty' | grep -Fx "$expected/spotty"
@@ -68,7 +69,8 @@ SH
     if installer > "$work/unmanaged.out" 2>&1; then exit 1; fi
     grep -Fx 'unmanaged' "$work/prefix/bin/spotty"
     mv "$work/prefix/bin/spotty" "$work/unmanaged"
-    installer
+    installer | tee "$work/installed.out"
+    grep -F "put $work/prefix/bin first on PATH" "$work/installed.out"
     verify "$work/prefix/bin"
     old=$(readlink "$work/prefix/lib/spotty-tui-release/current")
     cp "$FIXTURE_RELEASES/$asset.sha256" "$work/altered/"

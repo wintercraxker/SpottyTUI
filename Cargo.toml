@@ -16,7 +16,7 @@ include = [
     "/CHANGELOG.md", "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/SECURITY.md",
     "/benchmarks/README.md", "/benchmarks/run.py", "/benchmarks/results*.json",
     "/integrations/**", "/launch.sh", "/install.sh", "/packaging/PKGBUILD",
-    "/packaging/.SRCINFO", "/packaging/prepare-aur.sh", "/scripts/*.sh", "/scripts/check-project.py",
+    "/packaging/.SRCINFO", "/packaging/prepare-aur.sh", "/scripts/*.sh", "/scripts/check-project.py", "/scripts/test-embedded-startup.py",
 ]
 
 [[bin]]
