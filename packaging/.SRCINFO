@@ -1,0 +1,19 @@
+pkgbase = spotty-tui
+	pkgdesc = Native Spotify terminal companion using MPRIS and Ratatui
+	pkgver = 0.14.0
+	pkgrel = 1
+	url = https://github.com/wintercraxker/SpottyTUI
+	arch = x86_64
+	license = MIT
+	makedepends = cargo
+	depends = glibc
+	depends = gcc-libs
+	depends = dbus
+	optdepends = kitty: native cover image protocol
+	optdepends = cava: Bars and Spectrum visualization
+	optdepends = libsecret: optional Last.fm keyring storage and migration
+	optdepends = xdg-desktop-portal: optional browser launcher for Last.fm
+	optdepends = xdg-utils: browser launcher when the portal is unavailable
+	options = !lto
+
+pkgname = spotty-tui

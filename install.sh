@@ -31,6 +31,10 @@ bin=$prefix/bin
 data=$prefix/lib/spotty-tui-release
 owner=$data/installer-v1
 current=$data/current
+# Hold a lock on the prefix directory across ownership checks and replacement.
+mkdir -p -- "$prefix/lib"
+exec 9<"$prefix/lib"
+flock -x 9
 
 if [ -e "$data" ] || [ -L "$data" ]; then
     [ ! -L "$data" ] && [ -f "$owner" ] && [ ! -L "$owner" ] ||
@@ -80,6 +84,7 @@ pending=
 linked_spotty=
 linked_tui=
 ready=
+created_owner=
 cleanup() {
     trap - EXIT
     if [ -z "$ready" ]; then
@@ -87,6 +92,10 @@ cleanup() {
         if [ -n "$linked_tui" ]; then unlink "$bin/spotty-tui"; fi
         if [ -n "$pending" ]; then unlink "$pending" 2>/dev/null || :; fi
         if [ -n "$build" ]; then rm -r -- "$build"; fi
+        if [ -n "$created_owner" ]; then
+            unlink "$owner"
+            rmdir "$data" 2>/dev/null || :
+        fi
     fi
     rm -r -- "$work"
 }
@@ -106,7 +115,10 @@ printf '%s  %s\n' "$expected" "$asset" | (cd "$work" && sha256sum --check --stat
 
 old=$(readlink -- "$current" 2>/dev/null || :)
 mkdir -p -- "$bin" "$data"
-if [ ! -f "$owner" ]; then (set -C; printf '%s\n' 'Spotty release installer v1' > "$owner"); fi
+if [ ! -f "$owner" ]; then
+    (set -C; printf '%s\n' 'Spotty release installer v1' > "$owner")
+    created_owner=1
+fi
 build=$(mktemp -d "$data/build.XXXXXXXX")
 for command in spotty spotty-tui; do
     tar -xOf "$work/$asset" "spotty-tui-linux-$arch/$command" > "$build/$command"

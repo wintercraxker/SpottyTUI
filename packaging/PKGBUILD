@@ -1,16 +1,16 @@
 # Local packaging example. Run makepkg from this directory in a source checkout.
 pkgname=spotty-tui
-pkgver=0.13.0
+pkgver=0.14.0
 pkgrel=1
 pkgdesc='Native Spotify terminal companion using MPRIS and Ratatui'
-arch=('x86_64' 'aarch64')
+arch=('x86_64')
+url='https://github.com/wintercraxker/SpottyTUI'
 license=('MIT')
 # The Rust linker cannot consume GCC LTO objects built by ring.
 options=('!lto')
-depends=('glibc' 'gcc-libs')
+depends=('glibc' 'gcc-libs' 'dbus')
 makedepends=('cargo')
-optdepends=('dbus: desktop session bus'
-            'kitty: native cover image protocol'
+optdepends=('kitty: native cover image protocol'
             'cava: Bars and Spectrum visualization'
             'libsecret: optional Last.fm keyring storage and migration'
             'xdg-desktop-portal: optional browser launcher for Last.fm'
@@ -18,13 +18,17 @@ optdepends=('dbus: desktop session bus'
 source=()
 sha256sums=()
 
+_spotty_source() {
+  printf '%s\n' "$startdir/.."
+}
+
 build() {
-  cd "$startdir/.."
+  cd "$(_spotty_source)"
   cargo build --release --locked --target-dir "$srcdir/cargo-target"
 }
 
 check() {
-  cd "$startdir/.."
+  cd "$(_spotty_source)"
   cargo test --locked --target-dir "$srcdir/cargo-target"
 }
 
@@ -39,6 +43,6 @@ package() {
     "$binary" completions zsh > "$pkgdir/usr/share/zsh/site-functions/_$command"
     "$binary" completions fish > "$pkgdir/usr/share/fish/vendor_completions.d/$command.fish"
   done
-  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$startdir/../config/example.toml" "$pkgdir/usr/share/doc/$pkgname/config.toml"
+  install -Dm644 "$(_spotty_source)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$(_spotty_source)/config/example.toml" "$pkgdir/usr/share/doc/$pkgname/config.toml"
 }
