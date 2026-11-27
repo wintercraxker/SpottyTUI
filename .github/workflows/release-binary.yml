@@ -1,28 +1,69 @@
-name: Linux release binary
+name: Stage Linux release
 
 on:
-  workflow_dispatch:
   push:
-    tags: ["v*"]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  linux-x86_64:
-    runs-on: ubuntu-latest
+  linux-x86-64:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup update stable
-      - run: cargo +stable build --locked --release
-      - name: Package release binary
-        run: |
-          artifact=spotty-tui-linux-x86_64
-          mkdir -p "dist/$artifact"
-          install -m755 target/release/spotty-tui target/release/spotty "dist/$artifact/"
-          cp LICENSE README.md "dist/$artifact/"
-          cp config/example.toml "dist/$artifact/config.toml"
-          cd dist
-          tar -czf "$artifact.tar.gz" "$artifact"
-          sha256sum "$artifact.tar.gz" > "$artifact.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          name: spotty-tui-linux-x86_64
-          path: dist/*.tar.gz*
+          persist-credentials: false
+      - run: rustup update stable
+      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-linux-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-linux-${{ runner.arch }}-
+      - name: Build and verify tag
+        run: |
+          cargo build --locked --release --bins
+          version=$(target/release/spotty --version | awk '{print $2}')
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+          scripts/package-release.sh
+          awk -v header="## $version" '$0 == header {show=1; next} /^## / {show=0} show' CHANGELOG.md > dist/release-notes.md
+          grep -q '[^[:space:]]' dist/release-notes.md
+          cp docs/installation.md dist/installation.md
+          cp install.sh dist/install.sh
+          scripts/test-installation.sh --release "$PWD/dist"
+      - name: Build and verify a native Arch package
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/out" archlinux:base-devel bash -euc '
+            pacman -Syu --noconfirm --needed cargo dbus
+            useradd --create-home builder
+            install -d -o builder /build-spotty
+            cd /work
+            tar --exclude=.git --exclude=dist --exclude=target -cf - . | tar -xf - -C /build-spotty
+            chown -R builder:builder /build-spotty
+            cd /build-spotty/packaging
+            cmp .SRCINFO <(runuser -u builder -- makepkg --printsrcinfo)
+            runuser -u builder -- makepkg --noconfirm --nocheck
+            package=$(find . -maxdepth 1 -name "spotty-tui-[0-9]*-x86_64.pkg.tar.zst" -print -quit)
+            test -n "$package"
+            pacman -U --noconfirm "$package"
+            spotty --version
+            spotty-tui --help
+            cp "$package" /out/
+            chown --reference=/out /out/"${package##*/}"
+          '
+      - name: Create and check checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.pkg.tar.zst install.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: spotty-tui-linux-x86_64-release
+          path: dist/
+          if-no-files-found: error
