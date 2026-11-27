@@ -134,24 +134,19 @@ fn draw(frame: &mut Frame<'_>, layout: &Layout, content: &Content<'_>) -> Vec<(R
         return hits;
     };
 
-    let (heading, mark) = match content.view {
-        View::Classic => ("Now Playing", "♪ "),
-        View::Mini => ("Mini Player", "· "),
-        View::Focus => ("Focus", "◇ "),
-        View::Zen => ("Zen", "· "),
-        View::Spectrum => ("Spectrum", "♫ "),
-        View::CompactBar => ("Playback", "▶ "),
-    };
-    let heading = if content.appearance.show_icons {
-        format!("{mark}{heading}")
-    } else {
-        heading.into()
+    let heading = match content.view {
+        View::Classic => "Now Playing",
+        View::Mini => "Mini Player",
+        View::Focus => "Focus",
+        View::Zen => "Zen",
+        View::Spectrum => "Spectrum",
+        View::CompactBar => "Playback",
     };
     text(
         frame,
         layout.heading,
-        &heading,
-        style.fg(theme.heading),
+        heading,
+        style.fg(theme.heading).bold(),
         center,
     );
     let track = &snapshot.track;

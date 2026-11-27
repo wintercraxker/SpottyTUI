@@ -194,6 +194,10 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
                 180
             } else if haystack.contains(&query) {
                 130
+            } else if query.contains(' ')
+                && query.split_whitespace().all(|word| haystack.contains(word))
+            {
+                110
             } else {
                 fuzzy(&text, &query).or_else(|| fuzzy(&haystack, &query).map(|score| score - 15))?
             };

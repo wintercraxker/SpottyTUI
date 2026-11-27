@@ -192,14 +192,17 @@ impl Startup {
     }
 
     fn stage_deadline(&self, state: &State) -> Option<Instant> {
-        let can_advance = match self.stage {
+        (self.active() && self.presented && self.completed(state))
+            .then(|| self.began + self.stage.minimum(self.options.minimum_ms))
+    }
+
+    fn completed(&self, state: &State) -> bool {
+        match self.stage {
             Stage::Loading => !matches!(state, State::Loading),
             Stage::SettingUp => !matches!(state, State::Loading | State::SettingUp),
             Stage::Connecting => !state.loading(),
             Stage::Ready | Stage::Failed => true,
-        };
-        (self.active() && self.presented && can_advance)
-            .then(|| self.began + self.stage.minimum(self.options.minimum_ms))
+        }
     }
 
     pub fn deadline(&self, state: &State, now: Instant) -> Option<Instant> {
@@ -324,7 +327,7 @@ impl Startup {
         let progress = match self.stage {
             Stage::Ready => 1.,
             Stage::Failed => 0.75,
-            _ => (stage as f32 + fraction) / 4.,
+            _ => (stage as f32 + if self.completed(state) { fraction } else { 0. }) / 4.,
         };
         let units = (bar_width as f32 * 8. * progress).round() as usize;
         let bar: String = (0..bar_width)
@@ -345,7 +348,6 @@ impl Startup {
         } else {
             theme.accent
         };
-        let show_detail = !motion || step >= 2;
         let brand = "SPOTTY TUI";
         let revealed = if motion {
             (1 + opened.as_millis() as usize / 50).min(brand.len())
@@ -369,7 +371,7 @@ impl Startup {
                 secondary,
             ),
             (3, title.into(), Style::default().fg(title_ink).bold()),
-            (4, if show_detail { detail } else { "" }.into(), secondary),
+            (4, detail.into(), secondary),
             (5, bar, accent),
             (
                 7,
@@ -384,8 +386,8 @@ impl Startup {
             art,
             theme,
             cell_aspect,
-            if motion { stage } else { 4 },
-            step,
+            if self.options.animate { stage } else { 4 },
+            if motion { step } else { FADE_FRAMES },
         )
     }
 

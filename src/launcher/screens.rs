@@ -964,7 +964,7 @@ impl Launcher {
                 _ => "No player connected".into(),
             };
             let metadata = format!("{status}   /   {}", preview.active_theme);
-            if area.width >= 58 {
+            if wide {
                 let tagline = Rect::new(area.x + 10, area.y, area.width - 20, 1);
                 ui::text(
                     frame,
@@ -991,18 +991,39 @@ impl Launcher {
                     false,
                 );
             }
-            let meta = if wide {
-                metadata
+            let meta_row = row(area, if wide || header == 2 { 1 } else { 2 });
+            if wide {
+                let theme_width = (meta_row.width / 3).clamp(18, 28);
+                let (status_area, theme_area) = (
+                    Rect {
+                        width: meta_row.width - theme_width - 2,
+                        ..meta_row
+                    },
+                    Rect::new(meta_row.right() - theme_width, meta_row.y, theme_width, 1),
+                );
+                ui::text(
+                    frame,
+                    status_area,
+                    &status,
+                    Style::default().fg(colors.status),
+                    false,
+                );
+                ui::text(
+                    frame,
+                    theme_area,
+                    preview.active_theme,
+                    Style::default().fg(colors.artist),
+                    false,
+                );
             } else {
-                format!("{metadata}   /   v{}", env!("CARGO_PKG_VERSION"))
-            };
-            ui::text(
-                frame,
-                row(area, if wide || header == 2 { 1 } else { 2 }),
-                &meta,
-                Style::default().fg(colors.status),
-                false,
-            );
+                ui::text(
+                    frame,
+                    meta_row,
+                    &metadata,
+                    Style::default().fg(colors.status),
+                    false,
+                );
+            }
             if header >= 3 {
                 chrome::rule(frame, row(area, 2 + u16::from(!wide)), colors);
             }
@@ -1166,19 +1187,19 @@ fn shell(frame: &mut Frame<'_>, area: Rect, title: &str, page: Page, colors: The
     let footer = u16::from(area.height >= 3);
     let breathing = u16::from(area.height >= 11);
     if footer != 0 {
+        let shortcuts = navigation::primary(page);
+        let escape = shortcuts
+            .iter()
+            .copied()
+            .find(|(key, _)| *key == "Esc")
+            .or_else(|| (page != Page::Setup).then_some(("Esc", "Back")));
         chrome::keycaps(
             frame,
             row(area, area.height - 1),
-            [("F1", "Help")]
+            escape
                 .into_iter()
-                .chain(navigation::primary(page).iter().copied())
-                .chain(
-                    (!navigation::primary(page)
-                        .iter()
-                        .any(|(key, _)| *key == "Esc")
-                        && page != Page::Setup)
-                        .then_some(("Esc", "Back")),
-                )
+                .chain(shortcuts.iter().copied().filter(|(key, _)| *key != "Esc"))
+                .chain([("F1", "Help")])
                 .map(|hint| ((), hint)),
             colors,
             false,
