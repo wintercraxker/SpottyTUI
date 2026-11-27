@@ -51,6 +51,7 @@ lastfm-token.json
 /logs/
 *.log.*
 *.pid
+history.jsonl
 history-v*.json
 scrobble-queue*.json
 

@@ -4,11 +4,27 @@ version = "0.13.0"
 default-run = "spotty-tui"
 edition = "2024"
 rust-version = "1.89"
-description = "Native Spotify terminal companion for Linux"
+description = "Terminal music companion for Linux desktop players"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/wintercraxker/SpottyTUI"
-exclude = ["/.github", "**/credentials.toml", "**/credentials.lock"]
+include = [
+    "/src/**", "/config/example.toml", "/config/themes/example.toml",
+    "/assets/startup/rendered/agnes.png", "/assets/startup/rendered/agnes-[1-4].png", "/assets/startup/rendered/agnes.ascii", "/assets/startup/rendered/agnes-[1-4].ascii",
+    "/assets/startup/rendered/agnes.braille", "/assets/startup/rendered/agnes-[1-4].braille", "/assets/img/spotty_tui.png",
+    "/assets/screenshots/current/**", "/docs/**", "/README.md", "/LICENSE",
+    "/CHANGELOG.md", "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/SECURITY.md",
+    "/benchmarks/README.md", "/benchmarks/run.py", "/benchmarks/results*.json",
+    "/integrations/**", "/launch.sh", "/install.sh", "/packaging/PKGBUILD",
+]
+
+[[bin]]
+name = "spotty-tui"
+path = "src/main.rs"
+
+[[bin]]
+name = "spotty"
+path = "src/bin/spotty.rs"
 
 [dependencies]
 anyhow = "1"
