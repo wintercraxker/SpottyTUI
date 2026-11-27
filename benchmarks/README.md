@@ -25,14 +25,9 @@ frames and zero terminal bytes.
 
 ## Detailed results
 
-
-Both release binaries ran on the same Arch Linux desktop in separate
-private D-Bus sessions and 104 × 28 text PTYs. Each long sample ran for
-at least 1,800 seconds, with a track switch scheduled every 60 seconds.
-The long runs overlapped on the same host. The nine short cases took six
-seconds per sample. The three dedicated startup trials used two-second
-samples and alternated which version ran first.
-[Raw samples and binary SHA-256 digests](results-0.14.0.json).
+The long runs overlapped on the same host. The nine short cases ran for
+six seconds per sample. The three dedicated startup trials used
+two-second samples and alternated which version ran first.
 
 | Scenario | CPU, % of one core | Mean sampled RSS, MiB | Peak sampled RSS, MiB | Frames | Peak child count | Terminal bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -78,7 +73,7 @@ Optionally pass a playerctl target to supply real desktop audio during
 Spectrum. The harness restores its paused state on exit.
 
 ```sh
-python3 benchmarks/run.py ./spotty-0.9.0 ./target/release/spotty-tui \
+python3 benchmarks/run.py ./spotty-0.13.0 ./target/release/spotty-tui \
   --seconds 20 --long 180 --width 104 --height 28 --live-audio spotify \
   --save target/spotty-benchmark.json
 ```
@@ -104,14 +99,14 @@ clock's sampling resolution are best read as low activity. Repeat runs for
 latency comparisons.
 
 ```sh
-python3 benchmarks/run.py ./spotty-0.9.0 ./target/release/spotty-tui \
+python3 benchmarks/run.py ./spotty-0.13.0 ./target/release/spotty-tui \
   --case prolonged --long 1800 --long-switch-every 60 \
   --save target/spotty-endurance.json
 ```
 
 The prolonged case warms its artwork cache and changes tracks every minute
-so the playback clock stays active. It samples the first, last and peak
-RSS. The growth figure compares mean RSS over the last and first 30 seconds.
+so the playback clock stays active. It reports initial, mean, final and peak
+sampled RSS. The growth figure compares mean RSS over the last and first 30 seconds.
 
 ## Design decisions
 
