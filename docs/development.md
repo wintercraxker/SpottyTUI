@@ -1,0 +1,28 @@
+## 〢 🛠️ Development
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+dbus-run-session -- cargo test --locked player::mpris::integration -- --ignored --test-threads=1
+cargo build --locked --release
+cargo package --locked
+```
+
+The private D-Bus tests cover discovery, player priority, manual selection, exclusions, reconnects and playback commands.
+From the Git source checkout, use `python3 assets/startup/prepare.py` to regenerate the startup derivatives
+from the supplied static portrait and four expressions. This asset preparation command uses
+ImageMagick and updates only missing or outdated files. The full PNG, ASCII
+and Braille portraits are bundled. Compact text portraits are scaled on
+demand, cached during startup and released when the splash closes.
+Building and running Spotty does not require Python.
+See the [performance benchmark](../benchmarks/README.md) for measurements
+and instructions to compare release binaries on your system.
+When reporting a regression, include the terminal and player versions,
+viewport dimensions, and reproduction steps. The
+[release workflow](https://github.com/wintercraxker/SpottyTUI/blob/main/.github/workflows/release-binary.yml) stages both
+commands for Linux and an Arch package, with checksums and release notes.
+A maintainer can publish a reviewed tag and upload those artifacts to a draft,
+then publish the draft when it has been reviewed and approved. The [Arch recipe](../packaging/PKGBUILD) builds from a
+local checkout. A distributable AUR recipe needs a tagged source URL and
+checksum.

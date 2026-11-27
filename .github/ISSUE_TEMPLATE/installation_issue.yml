@@ -1,0 +1,18 @@
+name: Installation problem
+description: Report an installation, update, shell or package issue
+body:
+  - type: input
+    id: method
+    attributes:
+      label: Installation method, distribution and shell
+      placeholder: Cargo from source, Arch Linux, Zsh
+    validations:
+      required: true
+  - type: textarea
+    id: failure
+    attributes:
+      label: Installation command and error
+      description: Include sanitized diagnostics if the binary runs. Remove personal paths, tokens, or other secrets.
+      render: text
+    validations:
+      required: true

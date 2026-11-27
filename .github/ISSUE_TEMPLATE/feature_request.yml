@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a focused improvement to Spotty
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the current workflow and where it gets difficult.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What improvement would help?
+    validations:
+      required: true

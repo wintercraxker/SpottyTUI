@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Installation and PATH documentation
+    url: https://github.com/wintercraxker/SpottyTUI/blob/main/docs/installation.md
+    about: Check login shell setup and the Cargo install root.

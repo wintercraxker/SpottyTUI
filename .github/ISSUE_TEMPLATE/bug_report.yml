@@ -1,0 +1,22 @@
+name: Bug or compatibility issue
+description: Report a playback, integration, terminal or visual problem
+labels: ["bug"]
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Include expected and observed behavior and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Sanitized diagnostics
+      description: Share spotty doctor --sanitized output and the terminal size. Review it before posting.
+      render: text
+  - type: textarea
+    id: visual
+    attributes:
+      label: Relevant details
+      description: For a visual issue, crop to the Spotty window. Keep credentials, account data and unrelated windows out.
