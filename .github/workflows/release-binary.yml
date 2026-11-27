@@ -35,7 +35,7 @@ jobs:
           scripts/package-release.sh
           awk -v header="## $version" '$0 == header {show=1; next} /^## / {show=0} show' CHANGELOG.md > dist/release-notes.md
           grep -q '[^[:space:]]' dist/release-notes.md
-          cp docs/installation.md dist/installation.md
+          sed "s|](configuration.md)|](https://github.com/wintercraxker/SpottyTUI/blob/main/docs/configuration.md)|g" docs/installation.md > dist/installation.md
           cp install.sh dist/install.sh
           scripts/test-installation.sh --release "$PWD/dist"
       - name: Build and verify a native Arch package
