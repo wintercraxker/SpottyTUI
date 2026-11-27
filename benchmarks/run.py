@@ -126,7 +126,7 @@ def sample(pid):
         return 0, 0, []
 
 
-def run(binary, args, env, duration, marker, width, height, nav=None, advance=None, interval=0):
+def run(binary, args, env, duration, marker, width, height, nav=None, advance=None, interval=0, resize=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
     start = time.monotonic()
@@ -149,6 +149,8 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
     key_marker = b""
     first_rss = last_rss = track_changes = 0
     next_track = interval
+    resizes = 0
+    next_resize = 1
     initial_samples = []
     final_samples = deque()
     try:
@@ -160,6 +162,13 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
                 advance()
                 track_changes += 1
                 next_track += interval
+            if resize and measurement and now - measurement >= next_resize:
+                resizes += 1
+                factor = resizes % 2
+                fcntl.ioctl(master, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", height - 4 * factor, width - 20 * factor, 0, 0))
+                proc.send_signal(signal.SIGWINCH)
+                next_resize += 1
             if key_time is not None and now - key_time >= .8:
                 key_time = None
             if nav and measurement and key_time is None and now >= next_key:
@@ -222,7 +231,7 @@ def run(binary, args, env, duration, marker, width, height, nav=None, advance=No
                     first_sampled_rss_mib=round(first_rss / 2**20, 2),
                     last_sampled_rss_mib=round(last_rss / 2**20, 2),
                     rss_growth_mib=round((final_average - initial_average) / 2**20, 2),
-                    scheduled_track_changes=track_changes,
+                    scheduled_track_changes=track_changes, resizes=resizes,
                     aux_cpu_pct=round(100 * sum(max(0, ticks - before.get(pid, 0)) for pid, ticks in child_stats.items()) / CLOCK / elapsed, 2),
                     aux_peak_rss_mib=round(aux_rss / 2**20, 2), aux_count=max_children,
                     pty_bytes=total_bytes, pty_reads=pty_reads, rendered_frames=frames, interaction_attempts=key_index, interaction_ms=[round(x, 2) for x in latencies])
@@ -276,8 +285,10 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, TERM="xterm-256color", TERM_PROGRAM="spotty-benchmark",
                SPOTTY_BENCH_ART=f"http://127.0.0.1:{server.server_port}")
-    for key in ("NO_COLOR", "DBUS_SESSION_BUS_ADDRESS", "SPOTTY_GRAPHICS"):
-        env.pop(key, None)
+    for key in list(env):
+        if key in ("NO_COLOR", "DBUS_SESSION_BUS_ADDRESS", "SPOTTY_GRAPHICS") or key.startswith(
+                ("SPOTTY_LASTFM_", "SPOTTY_DISCORD_", "SPOTTY_TEST_")):
+            env.pop(key, None)
     bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
                            stdout=subprocess.PIPE, text=True)
     env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
@@ -301,6 +312,8 @@ def main():
             ("navigation", [], b"Start Player", False, True,
              [(b"\r", b"Space"), (b"m", (b"MAIN MENU", b"NAVIGATION", b"Resume Player"))]),
             ("reconnect", ["--view", "classic"], b"Benchmark track", True, True, None),
+            ("resize", ["--view", "classic"], b"Benchmark track", True, True, None),
+            ("integrations-enabled", ["--view", "classic"], b"Benchmark track", True, True, None),
             ("prolonged", ["--view", "classic"], b"Benchmark track", True, True, None),
         ]
         if options.case:
@@ -316,6 +329,7 @@ def main():
         for binary in options.binaries:
             binary = str(binary.resolve())
             version = subprocess.check_output([binary, "--version"], text=True).strip()
+            report.setdefault("binaries", {})[version] = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
             report["cases"][version] = {}
             with tempfile.TemporaryDirectory(prefix="spotty-bench-") as scratch:
                 root = Path(scratch)
@@ -327,6 +341,9 @@ def main():
                         active = True
                     cfg.write_text("[general]\npreferred_player = '" + ("benchmark" if active else "missing") + "'\n"
                                    "[artwork]\nenabled = " + ("true" if active else "false") + "\n")
+                    if name == "integrations-enabled":
+                        with cfg.open("a") as settings:
+                            settings.write("[lastfm]\nenabled = true\n[discord]\nenabled = true\n")
                     if name == "idle":
                         fixture.terminate()
                         fixture.wait()
@@ -368,7 +385,8 @@ def main():
                         else:
                             advance, interval = None, 0
                         result = run(binary, [*args, "--config", str(cfg)], variables, duration,
-                                     marker, options.width, options.height, nav, advance, interval)
+                                     marker, options.width, options.height, nav, advance, interval,
+                                     resize=name == "resize")
                     finally:
                         if restore_pause:
                             subprocess.run([*player, "pause"], check=True)
