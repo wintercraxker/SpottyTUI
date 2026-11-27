@@ -30,6 +30,7 @@ use crate::{
     terminal::Session,
     theme::{self, Selection, Transition},
     ui::feedback::{self, Kind, Notice},
+    update,
     visualizer::Visualizer,
 };
 
@@ -39,6 +40,7 @@ enum Work {
     Players(u64, Result<Vec<Available>>),
     Diagnostics(u64, Vec<Check>),
     Theme(Result<FileResult>),
+    Update(Result<update::Status>, bool),
 }
 
 enum SaveMode {
@@ -156,6 +158,9 @@ pub async fn run(
     let mut load_pending = false;
     let mut save_pending = false;
     let mut theme_file_pending = false;
+    let mut update_pending = false;
+    let mut auto_checked = false;
+    let mut available_update: Option<String> = None;
     let mut notice = warning
         .or_else(|| themes.warning.map(str::to_owned))
         .map(|message| Notice::new(Kind::Warning, message));
@@ -199,6 +204,16 @@ pub async fn run(
                 &paths,
                 &work,
             );
+        }
+        if config.general.check_updates
+            && !auto_checked
+            && !update_pending
+            && !startup.active()
+            && launcher.page == Page::Home
+        {
+            auto_checked = true;
+            update_pending = true;
+            queue_update(&work, paths.cache.clone(), false);
         }
         let snapshot = state.snapshot();
         let entering_lastfm = launcher.settings_is_lastfm();
@@ -375,6 +390,16 @@ pub async fn run(
                             colors,
                             now,
                             true,
+                        );
+                    } else if launcher.page == Page::Home
+                        && let Some(message) = &available_update
+                    {
+                        crate::ui::text(
+                            frame,
+                            status_area,
+                            message,
+                            ratatui::style::Style::default().fg(colors.artist),
+                            false,
                         );
                     }
                 }
@@ -591,6 +616,13 @@ pub async fn run(
                             action.apply(&mut next, transition.color(Instant::now()));
                             update = Some(next);
                         }
+                        Effect::CheckUpdates if !update_pending => {
+                            auto_checked = true;
+                            update_pending = true;
+                            notice = Some(Notice::new(Kind::Loading, "Checking GitHub Releases…"));
+                            queue_update(&work, paths.cache.clone(), true);
+                        }
+                        Effect::CheckUpdates => {}
                         Effect::TestDiscord => {
                             match discord.test(Instant::now()) {
                                 Ok(()) => discord_test = Some(Notice::new(Kind::Loading, "Testing Discord connection...")),
@@ -772,6 +804,23 @@ pub async fn run(
                 Work::Diagnostics(generation, checks) if generation == tools.generation && tools.page == Some(Page::Diagnostics) => {
                     tools.loading = false;
                     tools.diagnostics = checks;
+                }
+                Work::Update(result, manual) => {
+                    update_pending = false;
+                    match result {
+                        Ok(status) => {
+                            available_update = status.newer().map(|version| {
+                                format!("Spotty {version} available · Settings / Advanced")
+                            });
+                            if manual {
+                                let kind = if status.offline { Kind::Warning } else { Kind::Information };
+                                notice = Some(Notice::new(kind, status.message()));
+                            }
+                            dirty = manual || launcher.page == Page::Home;
+                        }
+                        Err(error) if manual => notice = Some(Notice::new(Kind::Warning, error.to_string())),
+                        Err(_) => dirty = false,
+                    }
                 }
                 Work::Theme(result) => {
                     theme_file_pending = false;
@@ -1013,6 +1062,14 @@ fn track_action(
     }
 }
 
+fn queue_update(work: &mpsc::UnboundedSender<Work>, cache: PathBuf, manual: bool) {
+    let work = work.clone();
+    tokio::spawn(async move {
+        let result = update::check(&cache, false).await;
+        let _ = work.send(Work::Update(result, manual));
+    });
+}
+
 fn request_tools(
     tools: &mut Tools,
     page: Page,
@@ -1043,7 +1100,7 @@ fn request_tools(
         } else {
             Work::Diagnostics(
                 generation,
-                crate::diagnostics::run(&path, &cache, &credentials, &policy).await,
+                crate::diagnostics::run(&path, &cache, &credentials, &policy, false).await,
             )
         };
         let _ = work.send(result);

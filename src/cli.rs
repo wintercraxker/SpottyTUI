@@ -75,7 +75,20 @@ pub enum Command {
     /// Configure theme, startup view and basic preferences
     Setup,
     /// Report dependencies, player availability and configuration
-    Doctor,
+    Doctor {
+        /// Print a report safe to attach to a public issue
+        #[arg(long)]
+        sanitized: bool,
+    },
+    /// Check for an officially published version without installing it
+    Update {
+        /// Check GitHub Releases, using recent results when available
+        #[arg(long, required = true)]
+        check: bool,
+        /// Include prereleases in the comparison
+        #[arg(long)]
+        prerelease: bool,
+    },
     /// Open the audio visualizer
     Visualizer,
     /// Read synced or plain lyrics for the current track

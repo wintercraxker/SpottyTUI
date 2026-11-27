@@ -12,10 +12,16 @@ pub async fn run(
     cache: &Path,
     credentials: &Path,
     policy: &crate::player::Policy,
+    sanitized: bool,
 ) -> Vec<Check> {
     let mut checks = Vec::new();
     let mut add = |name, detail| checks.push(Check { name, detail });
     add("Version", env!("CARGO_PKG_VERSION").into());
+    add(
+        "System",
+        format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH),
+    );
+    add("Installation", installation(sanitized));
     match crate::player::available(policy).await {
         Ok(players) => {
             add("Session D-Bus", "Reachable".into());
@@ -23,6 +29,8 @@ pub async fn run(
                 "MPRIS",
                 if players.is_empty() {
                     "No media players · open Spotify or another MPRIS player".into()
+                } else if sanitized {
+                    format!("{} player(s) detected", players.len())
                 } else {
                     players
                         .into_iter()
@@ -41,7 +49,11 @@ pub async fn run(
         Err(error) => {
             add(
                 "Session D-Bus",
-                format!("Unavailable · start this program in your desktop session · {error}"),
+                if sanitized {
+                    "Unavailable".into()
+                } else {
+                    format!("Unavailable · start this program in your desktop session · {error}")
+                },
             );
             add("MPRIS", "Discovery needs a session bus".into());
         }
@@ -58,8 +70,21 @@ pub async fn run(
         }
         .into()
     });
-    add("Terminal", format!("{program} · TERM={terminal}"));
-    add("Cover protocol", format!("{protocol:?} · {reason}"));
+    if sanitized {
+        let program = match program.to_ascii_lowercase().as_str() {
+            "kitty" => "Kitty",
+            "vscode" => "VS Code",
+            "ghostty" => "Ghostty",
+            "tmux" => "tmux",
+            "gnu screen" => "GNU Screen",
+            _ => "Other",
+        };
+        add("Terminal", program.into());
+        add("Cover protocol", format!("{protocol:?}"));
+    } else {
+        add("Terminal", format!("{program} · TERM={terminal}"));
+        add("Cover protocol", format!("{protocol:?} · {reason}"));
+    }
     if let Ok((columns, rows)) = crossterm::terminal::size() {
         add("Viewport", format!("{columns} × {rows} cells"));
     }
@@ -105,15 +130,19 @@ pub async fn run(
         }
         .into(),
     );
+    let path_label = move |status: &str, path: &Path| {
+        if sanitized {
+            status.to_owned()
+        } else {
+            format!("{status} · {}", path.display())
+        }
+    };
     let path = path.to_owned();
     let cache = cache.to_owned();
     if let Ok((config, cache, integration)) = tokio::task::spawn_blocking(move || {
         let (config, integration) = match crate::config::store::Store::open(path.clone(), false) {
             Ok((_, settings, Some(_))) => (
-                format!(
-                    "Invalid · {} · repair TOML or save valid settings",
-                    path.display()
-                ),
+                path_label("Invalid · repair TOML or save valid settings", &path),
                 settings,
             ),
             Ok((store, settings, None)) => {
@@ -122,10 +151,14 @@ pub async fn run(
                 } else {
                     "Using defaults"
                 };
-                (format!("{status} · {}", path.display()), settings)
+                (path_label(status, &path), settings)
             }
             Err(error) => (
-                format!("Cannot read {} · {error}", path.display()),
+                if sanitized {
+                    "Cannot read configuration".into()
+                } else {
+                    format!("Cannot read {} · {error}", path.display())
+                },
                 crate::config::Config::default(),
             ),
         };
@@ -133,9 +166,9 @@ pub async fn run(
         let writable =
             nearest.is_some_and(|directory| tempfile::NamedTempFile::new_in(directory).is_ok());
         let cache = if writable {
-            format!("Writable · {}", cache.display())
+            path_label("Writable", &cache)
         } else {
-            format!("Cannot write · {}", cache.display())
+            path_label("Cannot write", &cache)
         };
         (config, cache, integration)
     })
@@ -152,11 +185,19 @@ pub async fn run(
         );
         add(
             "Last.fm",
-            crate::music::lastfm::credentials_diagnostic(
-                credentials.to_owned(),
-                integration.lastfm,
-            )
-            .await,
+            if sanitized {
+                if integration.lastfm.enabled {
+                    "Enabled".into()
+                } else {
+                    "Disabled".into()
+                }
+            } else {
+                crate::music::lastfm::credentials_diagnostic(
+                    credentials.to_owned(),
+                    integration.lastfm,
+                )
+                .await
+            },
         );
         add(
             "Discord",
@@ -177,6 +218,32 @@ pub async fn run(
         }
     }
     checks
+}
+
+fn installation(sanitized: bool) -> String {
+    let cargo = crate::update::cargo_bin();
+    let has_bin = |name| crate::visualizer::executable(name);
+    let found = [has_bin("spotty"), has_bin("spotty-tui")];
+    if found == [true, true] {
+        return "Both commands found on PATH".into();
+    }
+    if let Some(bin) =
+        cargo.filter(|bin| bin.join("spotty").is_file() || bin.join("spotty-tui").is_file())
+    {
+        if sanitized {
+            return "Cargo installation found · check PATH".into();
+        }
+        return format!(
+            "Cargo installation found · check PATH for {}",
+            bin.display()
+        );
+    }
+    match found {
+        [true, false] => "spotty found · spotty-tui missing from PATH",
+        [false, true] => "spotty-tui found · spotty missing from PATH",
+        _ => "Neither command found on PATH",
+    }
+    .into()
 }
 
 async fn probe(command: &str, args: &[&str]) -> bool {

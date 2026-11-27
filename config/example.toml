@@ -7,6 +7,7 @@ excluded_players = [] # MPRIS short names, such as "brave"
 refresh_interval_ms = 250
 remember_view = false
 mouse = false
+check_updates = false # Optional background check of public GitHub Releases
 
 [appearance]
 theme_mode = "preset"

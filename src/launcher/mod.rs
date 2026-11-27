@@ -117,6 +117,7 @@ pub enum Effect {
     PickPlayer(usize),
     ForgetPlayer,
     TestDiscord,
+    CheckUpdates,
     LastFm(AccountAction, Storage),
     Audio(AudioAdjust),
     RefreshTools,
@@ -810,6 +811,12 @@ impl Launcher {
             && field.label == "Test connection"
         {
             return Effect::TestDiscord;
+        }
+        if self.page == Page::Settings
+            && field.label == "Check for updates"
+            && key.code == KeyCode::Enter
+        {
+            return Effect::CheckUpdates;
         }
         if self.settings_is_lastfm() {
             let action = match (field.label, key.code) {

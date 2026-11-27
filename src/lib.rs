@@ -17,6 +17,7 @@ mod terminal;
 mod theme;
 mod track_state;
 mod ui;
+mod update;
 mod visualizer;
 
 use anyhow::{Context, Result};
@@ -46,13 +47,43 @@ pub async fn run() -> Result<()> {
         return Ok(());
     }
     let path = args.config.clone().unwrap_or_else(|| paths.config.clone());
-    if matches!(args.command, Some(cli::Command::Doctor)) {
+    if let Some(cli::Command::Update {
+        check: _,
+        prerelease,
+    }) = args.command
+    {
+        println!("Installed         {}", update::installed());
+        let status = update::check(&paths.cache, prerelease).await?;
+        println!(
+            "Available         {}",
+            status
+                .latest
+                .as_ref()
+                .map_or_else(|| "Unknown".into(), ToString::to_string)
+        );
+        println!(
+            "Source            {}",
+            if status.cached {
+                "Cache"
+            } else {
+                "GitHub Releases"
+            }
+        );
+        println!("{}", status.message());
+        if status.newer().is_some() {
+            println!("{}\n{}", update::instructions(), update::PAGE);
+        }
+        return Ok(());
+    }
+    if let Some(cli::Command::Doctor { sanitized }) = args.command {
         let general = config::store::Store::open(path.clone(), false)
             .ok()
             .map(|(_, config, _)| config.general)
             .unwrap_or_default();
         let policy = player::Policy::new(&general, player::discovery::load_choice(&paths.state));
-        for row in diagnostics::run(&path, &paths.cache, &paths.credentials, &policy).await {
+        for row in
+            diagnostics::run(&path, &paths.cache, &paths.credentials, &policy, sanitized).await
+        {
             println!("{:<17} {}", row.name, row.detail);
         }
         return Ok(());

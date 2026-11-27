@@ -876,9 +876,17 @@ impl Launcher {
                     tuning,
                     fields,
                     |field| {
-                        integration_value(self.selected, field.label, data).unwrap_or_else(|| {
-                            FormField::from((field.value)(config, View::Classic))
-                        })
+                        if field.label == "Check for updates" {
+                            FormField {
+                                value: "↵  Check GitHub Releases".into(),
+                                label: None,
+                                tone: Some(ui::feedback::Kind::Loading),
+                            }
+                        } else {
+                            integration_value(self.selected, field.label, data).unwrap_or_else(
+                                || FormField::from((field.value)(config, View::Classic)),
+                            )
+                        }
                     },
                     self.fields_focused.then_some(self.row),
                     colors,

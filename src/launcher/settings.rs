@@ -547,7 +547,11 @@ const PERFORMANCE: &[Field] = &[number!(
     2000,
     50
 )];
-const ADVANCED: &[Field] = &[toggle!("Mouse navigation", general.mouse)];
+const ADVANCED: &[Field] = &[
+    toggle!("Mouse navigation", general.mouse),
+    toggle!("Check for updates on launch", general.check_updates),
+    account_field("Check for updates"),
+];
 
 const HISTORY: &[Field] = &[toggle!("Record listening activity", history.enabled)];
 
@@ -589,7 +593,10 @@ pub fn reset(config: &mut Config, category: usize) {
             config.dynamic_theme.cache_palette = default.dynamic_theme.cache_palette;
         }
         13 => config.general.refresh_interval_ms = default.general.refresh_interval_ms,
-        14 => config.general.mouse = default.general.mouse,
+        14 => {
+            config.general.mouse = default.general.mouse;
+            config.general.check_updates = default.general.check_updates;
+        }
         _ => {}
     }
 }
@@ -629,6 +636,12 @@ impl Field {
                 "Publish selected track fields to the local Discord client using your application ID."
             }
             "Show album artwork" => "Allow Discord to fetch the reported HTTPS album cover.",
+            "Check for updates" => {
+                "Enter checks the public GitHub release channel. Nothing is installed."
+            }
+            "Check for updates on launch" => {
+                "Check in the background after the launcher opens. Results are cached."
+            }
             "Default view" => "View opened when you start the player.",
             "Minimum display (ms)" => {
                 "Keep the presentation visible while initialization runs independently. Esc skips it."

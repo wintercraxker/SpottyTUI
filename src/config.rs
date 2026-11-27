@@ -44,6 +44,7 @@ pub struct General {
     pub setup_completed: bool,
     pub remember_view: bool,
     pub mouse: bool,
+    pub check_updates: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -298,6 +299,7 @@ impl Default for General {
             setup_completed: false,
             remember_view: false,
             mouse: false,
+            check_updates: false,
         }
     }
 }
