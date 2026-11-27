@@ -13,7 +13,7 @@ EMBED = re.compile(r'expression!\("([a-z0-9-]+)"\)')
 
 def verify_links():
     for page in sorted([*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md"),
-                        ROOT / "benchmarks/README.md"]):
+                        *(ROOT / "benchmarks").glob("*.md")]):
         content = re.sub(r"```.*?```", "", page.read_text(), flags=re.S)
         for markdown, html in LINK.findall(content):
             url = urlsplit(markdown or html)
