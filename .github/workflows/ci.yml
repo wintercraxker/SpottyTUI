@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y dbus
+      - run: rustup update stable
+      - run: rustup component add --toolchain stable clippy rustfmt
+      - run: cargo +stable fmt --check
+      - run: cargo +stable check --locked
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked
+      - run: dbus-run-session -- cargo +stable test --locked detects_reconnects_and_controls_player_over_dbus -- --ignored
+      - run: cargo +stable build --locked --release
+      - run: cargo +stable package --locked

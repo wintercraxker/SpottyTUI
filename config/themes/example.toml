@@ -1,0 +1,13 @@
+name = "My Theme"
+
+[colors]
+background = "#1E1E2E"
+accent = "#CBA6F7"
+border = "#A88ECA"
+title = "#CDD6F4"
+artist = "#BAC2DE"
+album = "#A6ADC8"
+progress = "#CBA6F7"
+progress_empty = "#585B70"
+shortcut = "#CBA6F7"
+status = "#A6E3A1"

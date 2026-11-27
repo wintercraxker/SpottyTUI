@@ -1,0 +1,28 @@
+name: Linux release binary
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo +stable build --locked --release
+      - name: Package release binary
+        run: |
+          artifact=spotty-tui-linux-x86_64
+          mkdir -p "dist/$artifact"
+          install -m755 target/release/spotty-tui target/release/spotty "dist/$artifact/"
+          cp LICENSE README.md "dist/$artifact/"
+          cp config/example.toml "dist/$artifact/config.toml"
+          cd dist
+          tar -czf "$artifact.tar.gz" "$artifact"
+          sha256sum "$artifact.tar.gz" > "$artifact.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotty-tui-linux-x86_64
+          path: dist/*.tar.gz*

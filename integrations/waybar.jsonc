@@ -1,0 +1,10 @@
+// Add "custom/spotty" to a Waybar module list and merge this object.
+{
+  "custom/spotty": {
+    "exec": "spotty-tui now-playing",
+    "return-type": "json",
+    "format": "{}",
+    "interval": 3,
+    "on-click": "kitty --class spotty-tui spotty-tui --player"
+  }
+}

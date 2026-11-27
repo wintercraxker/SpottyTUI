@@ -1,0 +1,173 @@
+[general]
+default_view = "classic"
+preferred_player = "spotify"
+player_selection = "automatic" # automatic, manual
+remember_player = true
+excluded_players = [] # MPRIS short names, such as "brave"
+refresh_interval_ms = 250
+remember_view = false
+mouse = false
+
+[appearance]
+theme_mode = "preset"
+# Used by preset or custom mode. Album mode uses dynamic_theme.fallback_theme.
+theme = "catppuccin-mocha"
+favorite_themes = []
+respect_terminal_background = false
+show_borders = true
+border_style = "rounded"
+show_icons = true
+show_album = true
+show_artist = true
+show_status = true
+show_volume = true
+show_shortcuts = true
+show_now_playing = true
+
+[layout]
+density = "balanced" # compact, balanced, spacious
+distribution = "adaptive" # centered, adaptive, expanded
+orientation = "auto"
+alignment = "center"
+max_width = 72 # Shared width limit for centered distribution
+padding_horizontal = 2
+padding_vertical = 1
+artwork_size = "auto"
+artwork_max_width = 24
+
+[progress]
+style = "classic" # classic, segmented, block, dotted, minimal, slider
+show_elapsed = true
+show_duration = true
+show_remaining = false
+show_percent = false
+weight = 1 # Classic glyph weight: 0 thin, 1 standard, 2 double
+alignment = "center"
+width_percent = 100
+# color = "#CBA6F7"
+# Optional one-cell overrides for all styles:
+# filled = "▰"
+# empty = "▱"
+# marker = "●"
+
+[artwork]
+enabled = true
+cache_enabled = true
+max_cache_mb = 200
+
+[dynamic_theme]
+enabled = true
+fallback_theme = "catppuccin-mocha"
+minimum_contrast = 4.5
+cache_palette = true
+color_mode = "auto"
+intensity = 70
+saturation = 100
+transition_ms = 300 # 0 to switch instantly
+
+[controls]
+volume_step = 5
+seek_step_seconds = 5
+
+[keybindings]
+play_pause = ["space", "p"]
+next = ["n", "right"]
+previous = ["b", "left"]
+volume_up = ["+"]
+volume_down = ["-"]
+seek_backward = ["shift+left"]
+seek_forward = ["shift+right"]
+classic = ["1"]
+mini = ["2"]
+focus = ["3"]
+zen = ["4"]
+spectrum = ["5"]
+compact_bar = ["6"]
+lyrics = ["l"]
+help = ["?"]
+menu = ["m"]
+themes = ["t"]
+settings = [","]
+shuffle = ["z"]
+repeat = ["r"]
+mute = ["u"]
+quit = ["q", "ctrl+c"]
+
+# Per-view overrides are optional. Unset them to inherit shared defaults.
+# [views.mini]
+# show_borders = false
+# max_width = 42
+#
+# [views.focus]
+# artwork_size = 24
+# max_height = 26
+# cover_right = false
+# show_progress = true
+# show_album = true
+#
+# [views.classic]
+# components = ["artwork", "title", "artist", "album", "status", "progress", "controls", "volume", "player"]
+# Optional components: "lyrics" and "visualizer". Lyrics may make an LRCLIB request.
+
+# Audio capture starts on the Audio Visualizer screen or when a player chart is visible.
+[visualizer]
+pulse_source = "" # Optional Pulse audio monitor name
+in_player = false
+style = "bars" # bars, spectrum
+design = "standard" # standard, mirrored, centered, braille, unicode, minimal, dots, horizontal
+position = "below" # below, above, side
+scale = "perceptual" # linear, perceptual
+backend = "auto" # auto, pipewire, pulse
+bars = 32
+height = 12
+fps = 24
+sensitivity = 100
+smoothing = 35
+# color = "#CBA6F7"
+
+# History records only while explicitly enabled.
+[history]
+enabled = false
+
+[startup]
+minimum_ms = 3000 # 0–5000; Esc skips the presentation
+enabled = true
+mascot = "auto" # auto, png, braille, ascii, minimal
+animate = true
+reduced_motion = false
+quick = false
+style = "portrait" # portrait, compact
+
+[notifications]
+track_changes = false
+
+# Explicitly imported local LRC files are kept in XDG_STATE_HOME.
+[lyrics]
+view = "auto" # auto, full, focus, karaoke
+left_aligned = false
+timestamps = false
+center_percent = 50
+offset_ms = 0
+follow_after_seconds = 8 # 0 keeps manual scroll until F
+cache_entries = 256 # 0 disables the network cache
+cache_days = 30
+
+[lastfm]
+enabled = false
+storage = "local" # local or secret-service. Credentials are stored separately.
+now_playing = true
+scrobbling = true
+persistent_queue = true
+
+[discord]
+enabled = false
+application_id = "" # Or set SPOTTY_DISCORD_APP_ID
+skip_spotify = false
+show_title = true
+show_artist = true
+show_album = true
+show_state = true
+show_timing = true
+show_cover = false
+show_when_paused = true
+brand_asset = "" # Optional uploaded Discord application asset key
