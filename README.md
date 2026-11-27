@@ -8,7 +8,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wintercraxker/SpottyTUI/releases"><img src="https://img.shields.io/github/v/release/wintercraxker/SpottyTUI?style=for-the-badge&amp;color=16A34A" alt="GitHub release"></a>
   <img src="https://img.shields.io/badge/Rust-stable-15803D?style=for-the-badge&amp;logo=rust&amp;logoColor=white" alt="Rust stable">
   <img src="https://img.shields.io/badge/Platform-Linux-166534?style=for-the-badge&amp;logo=linux&amp;logoColor=white" alt="Linux">
   <img src="https://img.shields.io/badge/Code-MIT-16A34A?style=for-the-badge" alt="MIT license">
@@ -52,10 +51,10 @@ setup, installation from Git, checksum-verified releases and Arch Linux.
 </p>
 
 [Launcher](assets/screenshots/current/home.png) ·
-[Compact launcher](assets/screenshots/current/launcher-narrow.png) ·
 [PNG startup](assets/screenshots/current/startup.png) ·
 [Braille](assets/screenshots/current/startup-braille.png) ·
-[ASCII](assets/screenshots/current/startup-ascii.png)
+[ASCII](assets/screenshots/current/startup-ascii.png) ·
+[Minimal](assets/screenshots/current/startup-minimal.png)
 
 ## 〢 🎵 Player views
 
@@ -73,7 +72,7 @@ setup, installation from Git, checksum-verified releases and Arch Linux.
 
 - **Theme Studio** edits themes beside a live preview. **Layout Studio**
   changes the player composition. **Keybinding Studio** edits and shares shortcuts.
-- **Lyrics** shows synced or plain lyrics with a local cache and an LRC editor.
+- **Lyrics** shows synced or plain lyrics with a local cache and an LRC editor. The screenshot shows locally authored timing cues for an instrumental track.
 - **Audio Visualizer** uses real audio from optional CAVA.
 - **Listening Dashboard** records your history locally when enabled.
 - **Cover art** uses Kitty graphics when supported, and colored blocks in text terminals.
