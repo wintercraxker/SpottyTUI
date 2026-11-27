@@ -27,7 +27,7 @@ jobs:
           restore-keys: cargo-linux-${{ runner.arch }}-
       - name: Build and verify tag
         run: |
-          cargo build --locked --release --bins
+          scripts/build-release.sh
           version=$(target/release/spotty --version | awk '{print $2}')
           if [[ "$GITHUB_REF_TYPE" = tag ]]; then
             test "v$version" = "$GITHUB_REF_NAME"

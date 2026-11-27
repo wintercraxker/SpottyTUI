@@ -10,7 +10,13 @@ work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 bundle=$work/$asset
 mkdir -p "$bundle" "$output"
-install -m755 "$target/spotty-tui" "$target/spotty" "$bundle/"
+for command in spotty-tui spotty; do
+  install -m755 "$target/$command" "$bundle/$command"
+  if LC_ALL=C strings "$bundle/$command" | grep -F "${HOME:-/home/}/" >/dev/null; then
+    echo 'Release binary contains a build account path. Run scripts/build-release.sh.' >&2
+    exit 1
+  fi
+done
 cp LICENSE README.md CHANGELOG.md "$bundle/"
 cp config/example.toml "$bundle/config.toml"
 for command in spotty spotty-tui; do

@@ -35,7 +35,7 @@ jobs:
       - run: dbus-run-session -- cargo test --locked player::mpris::integration -- --ignored --test-threads=1
       - run: python3 scripts/check-project.py
       - run: cargo package --locked
-      - run: cargo build --locked --release --bins
+      - run: scripts/build-release.sh
       - run: scripts/package-release.sh
       - run: scripts/test-installation.sh --cargo
       - run: scripts/test-installation.sh --release "$PWD/dist"

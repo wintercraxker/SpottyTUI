@@ -24,7 +24,7 @@ _spotty_source() {
 
 build() {
   cd "$(_spotty_source)"
-  cargo build --release --locked --target-dir "$srcdir/cargo-target"
+  scripts/build-release.sh --target-dir "$srcdir/cargo-target"
 }
 
 check() {
