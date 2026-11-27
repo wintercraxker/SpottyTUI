@@ -382,6 +382,7 @@ fn socket_dirs() -> Vec<PathBuf> {
         .into_iter()
         .filter_map(env::var_os)
         .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
         .chain([PathBuf::from("/tmp")])
     {
         for suffix in [
@@ -389,6 +390,8 @@ fn socket_dirs() -> Vec<PathBuf> {
             "app/com.discordapp.Discord",
             "app/com.discordapp.DiscordCanary",
             "app/com.discordapp.DiscordPTB",
+            "snap.discord",
+            "snap.discord-canary",
         ] {
             let dir = base.join(suffix);
             if !paths.contains(&dir) {
@@ -408,6 +411,11 @@ pub fn socket_summary() -> &'static str {
         }) {
             return if dir.parent().is_some_and(|parent| parent.ends_with("app")) {
                 "Flatpak socket found"
+            } else if dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("snap.discord"))
+            {
+                "Snap socket found"
             } else {
                 "Desktop socket found"
             };

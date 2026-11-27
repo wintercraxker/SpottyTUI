@@ -545,6 +545,8 @@ pub struct Status {
     pub problem: Option<&'static str>,
     ready: bool,
     pub dashboard: Option<Dashboard>,
+    pub queued: usize,
+    pub last_confirmed: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -705,6 +707,8 @@ impl LastFm {
                 problem: None,
                 ready: false,
                 dashboard: None,
+                queued: 0,
+                last_confirmed: None,
             });
             let directory = self.directory.clone();
             self.worker = Some(tokio::spawn(run(
@@ -848,6 +852,7 @@ async fn run(
     };
     state.send_modify(|status| {
         status.ready = true;
+        status.queued = queued.len();
         status.problem = None;
         status.label = format!("Last.fm connected · {} pending", queued.len());
     });
@@ -887,7 +892,10 @@ async fn run(
                     if queued.len() == QUEUE_LIMIT { queued.pop_front(); }
                     if !queued.contains(&track) { queued.push_back(track); }
                     persist_queue(options, &file, &queued, &lease).await;
-                    update(&format!("Last.fm · {} pending", queued.len()));
+                    state.send_modify(|status| {
+                        status.queued = queued.len();
+                        status.label = format!("Last.fm · {} pending", status.queued);
+                    });
                 }
             },
             _ = retry => {
@@ -904,14 +912,16 @@ async fn run(
                         delay = Duration::from_secs(5);
                         next = Instant::now() + Duration::from_secs(1);
                         persist_queue(options, &file, &queued, &lease).await;
-                        if result.is_ok() {
-                            state.send_modify(|status| {
+                        state.send_modify(|status| {
+                            status.queued = queued.len();
+                            if result.is_ok() {
                                 status.problem = None;
                                 status.label = "Last.fm scrobble delivered".into();
-                            });
-                        } else {
-                            update("Last.fm rejected a queued scrobble");
-                        }
+                                status.last_confirmed = Some(chrono::Utc::now());
+                            } else {
+                                status.label = "Last.fm rejected a queued scrobble".into();
+                            }
+                        });
                     }
                 }
             }

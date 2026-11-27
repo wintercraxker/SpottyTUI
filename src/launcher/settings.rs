@@ -230,6 +230,8 @@ const LASTFM: &[Field] = &[
     account_field("Disconnect Account"),
     account_field("Import from Secret Service"),
     account_field("Create a Last.fm application"),
+    account_field("Pending scrobbles"),
+    account_field("Last confirmed scrobble"),
     toggle!("Persistent scrobble queue", lastfm.persistent_queue),
 ];
 const DISCORD: &[Field] = &[

@@ -1370,6 +1370,22 @@ fn integration_value(category: usize, label: &str, data: &ToolView<'_>) -> Optio
             "↵  Enter key"
         }
     };
+    if matches!(label, "Pending scrobbles" | "Last confirmed scrobble") {
+        let value = match (&data.lastfm, label) {
+            (Some(status), "Pending scrobbles") => status.queued.to_string(),
+            (Some(status), _) => status
+                .last_confirmed
+                .map(|timestamp| {
+                    timestamp
+                        .with_timezone(&chrono::Local)
+                        .format("%d %b %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "None this session".into()),
+            (None, _) => "—".into(),
+        };
+        return Some(FormField::from(value));
+    }
     let (value, tone) = match label {
         "API Key" => (credential(account.stored_key), None),
         "API Shared Secret" => (credential(account.stored_secret), None),
