@@ -1018,6 +1018,22 @@ mod tests {
     }
 
     #[test]
+    fn authentication_signature_preserves_leading_zero_bytes() {
+        let api = Api::new(Credentials {
+            key: "test-key".into(),
+            secret: "test-secret-96".into(),
+        })
+        .unwrap();
+        let request = api
+            .request("auth.getToken", &[], true, false)
+            .unwrap()
+            .build()
+            .unwrap();
+        let fields: BTreeMap<_, _> = request.url().query_pairs().collect();
+        assert_eq!(fields["api_sig"], "008cb24040bdd1948fe10fe973393304");
+    }
+
+    #[test]
     fn authentication_requests_sign_the_unencoded_parameters_in_order() {
         let api = Api::new(Credentials {
             key: "test-key".into(),
