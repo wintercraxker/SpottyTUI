@@ -13,8 +13,8 @@ selection, keycaps, the visualizer, lyric emphasis and notifications.
 Dynamic Album starts with its last
 cached palette or the configured fallback. Set
 `dynamic_theme.transition_ms = 0` to apply theme changes instantly.
-[Pywal exports](https://github.com/dylanaraps/pywal/blob/master/pywal/export.py) ·
-[Wallust colors](https://github.com/explosion-mental/wallust/blob/master/src/colors.rs).
+[Pywal JSON export](https://github.com/dylanaraps/pywal/wiki/Customization#json-file) ·
+[Wallust templates](https://explosion-mental.codeberg.page/wallust/templates/).
 
 **Layout Studio** lets each view override its dimensions, alignment,
 metadata and progress. **Tab** changes focus and **[** and **]** switch
