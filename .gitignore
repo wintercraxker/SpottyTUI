@@ -52,6 +52,9 @@ lastfm-token.json
 *.log.*
 *.pid
 history.jsonl
+history-export-*.jsonl
+tracks.json
+tracks.lock
 history-v*.json
 scrobble-queue*.json
 
