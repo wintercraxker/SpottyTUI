@@ -14,7 +14,9 @@
   </a>
   <img src="https://img.shields.io/badge/Rust-stable-15803D?style=for-the-badge&amp;logo=rust&amp;logoColor=white" alt="Rust stable">
   <img src="https://img.shields.io/badge/Platform-Linux-166534?style=for-the-badge&amp;logo=linux&amp;logoColor=white" alt="Linux">
-  <img src="https://img.shields.io/badge/Code-MIT-16A34A?style=for-the-badge" alt="MIT license">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-16A34A?style=for-the-badge" alt="MIT license">
+  </a>
   <a href="https://github.com/wintercraxker/SpottyTUI/stargazers">
     <img src="https://img.shields.io/github/stars/wintercraxker/SpottyTUI?style=for-the-badge&amp;color=15803D" alt="GitHub stars">
   </a>
