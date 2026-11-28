@@ -1,3 +1,15 @@
+<p align="center">
+  <strong>🇺🇸 English</strong> |
+  <a href="docs/i18n/README.zh-CN.md">🇨🇳 简体中文</a> |
+  <a href="docs/i18n/README.zh-TW.md">🇹🇼 繁體中文</a> |
+  <a href="docs/i18n/README.ja.md">🇯🇵 日本語</a> |
+  <a href="docs/i18n/README.ko.md">🇰🇷 한국어</a> |
+  <a href="docs/i18n/README.es.md">🇪🇸 Español</a> |
+  <a href="docs/i18n/README.fr.md">🇫🇷 Français</a> |
+  <a href="docs/i18n/README.de.md">🇩🇪 Deutsch</a> |
+  <a href="docs/i18n/README.pt-BR.md">🇧🇷 Português (Brasil)</a> |
+  <a href="docs/i18n/README.ru.md">🇷🇺 Русский</a>
+</p>
 
 <p align="center">
   <img src="assets/img/spotty_tui.png" alt="Spotty TUI" width="760">
@@ -17,7 +29,7 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-16A34A?style=for-the-badge" alt="MIT license">
   </a>
-  <a href="https://github.com/wintercraxker/SpottyTUI/stargazers">
+  <a href="https://github.com/wintercraxker/SpottyTUI">
     <img src="https://img.shields.io/github/stars/wintercraxker/SpottyTUI?style=for-the-badge&amp;color=15803D" alt="GitHub stars">
   </a>
 </p>
