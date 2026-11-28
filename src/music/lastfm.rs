@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use std::fmt::Write as _;
+
 use anyhow::{Result, anyhow, ensure};
 use md5::{Digest, Md5};
 use reqwest::{Client, Url};
@@ -468,7 +470,11 @@ fn signature(params: &BTreeMap<&str, String>, secret: &str) -> String {
         }
     }
     hash.update(secret);
-    format!("{:x}", hash.finalize())
+    let mut signature = String::with_capacity(32);
+    for byte in hash.finalize() {
+        let _ = write!(signature, "{byte:02x}");
+    }
+    signature
 }
 
 fn safe_text(value: &str) -> String {
