@@ -316,6 +316,22 @@ async fn refresh_player(active: &Target, old: &State) -> State {
     }
 }
 
+fn midpoint(sent: Instant, received: Instant) -> Instant {
+    // Estimate when the remote player sampled Position from the round trip.
+    sent + received.saturating_duration_since(sent) / 2
+}
+
+#[cfg(test)]
+#[test]
+fn estimates_the_sampling_instant_from_the_observed_round_trip() {
+    let sent = Instant::now();
+    assert_eq!(
+        midpoint(sent, sent + Duration::from_millis(100)),
+        sent + Duration::from_millis(50)
+    );
+    assert_eq!(midpoint(sent, sent), sent);
+}
+
 struct Target {
     name: String,
     owner: String,
@@ -348,9 +364,12 @@ impl Target {
     }
 
     async fn snapshot(&self, old: Option<&Snapshot>) -> Result<Snapshot> {
+        let sent = Instant::now();
         let mut properties: Properties = self.props.call("GetAll", &(PLAYER,)).await?;
+        let mut sampled_at = midpoint(sent, Instant::now());
         anyhow::ensure!(!properties.is_empty(), "Empty MPRIS Player interface");
         let mut has_position = properties.get("Position").and_then(micros).is_some();
+        let position_sent = Instant::now();
         if !has_position
             && let Ok(Ok(position)) = timeout(
                 Duration::from_millis(250),
@@ -362,9 +381,11 @@ impl Target {
         {
             properties.insert("Position".into(), position);
             has_position = true;
+            sampled_at = midpoint(position_sent, Instant::now());
         }
         let mut snapshot =
             Snapshot::from_properties(self.label.clone(), self.owner.clone(), properties);
+        snapshot.sampled_at = sampled_at;
         let track = &snapshot.track;
         let same_track = old.filter(|before| {
             before.track.id == track.id

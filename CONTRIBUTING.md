@@ -24,7 +24,7 @@ in English and keep unrelated changes in separate commits.
 | test | 🍡 test: | verify isolated cargo installation |
 | build | 🍙 build: | improve arch packaging |
 | ci | 🍢 ci: | validate release archives |
-| release | 🍭 release: | v0.14.0 |
+| release | 🍭 release: | v0.15.0 |
 
 Release notes come from [CHANGELOG.md](CHANGELOG.md), so a tool does not
 need to infer the Conventional Commit type from its emoji prefix.

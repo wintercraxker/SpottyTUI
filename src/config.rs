@@ -36,6 +36,8 @@ pub struct Config {
 #[serde(default)]
 pub struct General {
     pub default_view: View,
+    pub mini_layout: crate::layout::MiniLayout,
+    pub pinned_commands: Vec<String>,
     pub preferred_player: String,
     pub player_selection: SelectionMode,
     pub remember_player: bool,
@@ -85,6 +87,7 @@ pub struct Appearance {
     pub show_borders: bool,
     pub border_style: Border,
     pub show_icons: bool,
+    pub icon_set: crate::ui::icons::IconSet,
     pub show_album: bool,
     pub show_status: bool,
     pub show_volume: bool,
@@ -291,6 +294,8 @@ impl Default for General {
     fn default() -> Self {
         Self {
             default_view: View::Classic,
+            mini_layout: crate::layout::MiniLayout::Auto,
+            pinned_commands: Vec::new(),
             preferred_player: "spotify".into(),
             player_selection: SelectionMode::Automatic,
             remember_player: true,
@@ -314,6 +319,7 @@ impl Default for Appearance {
             show_borders: true,
             border_style: Border::Rounded,
             show_icons: true,
+            icon_set: Default::default(),
             show_album: true,
             show_status: true,
             show_volume: true,
@@ -505,6 +511,15 @@ impl Config {
             crate::theme::parse_hex(color)?;
         }
         config.visualizer.validate()?;
+        ensure!(
+            config.general.pinned_commands.len() <= 12
+                && config
+                    .general
+                    .pinned_commands
+                    .iter()
+                    .all(|id| id.len() <= 180 && !id.chars().any(char::is_control)),
+            "Use at most 12 valid command pins"
+        );
         config.lyrics.validate()?;
         config.discord.validate()?;
         ensure!(

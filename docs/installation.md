@@ -16,12 +16,12 @@ For a published source branch or tag:
 
 ```sh
 cargo install --locked --git https://github.com/wintercraxker/SpottyTUI
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
-The tagged example requires the corresponding tag to exist on GitHub.
-If GitHub still shows only the landing page, build the supplied source
-checkout and wait for its release or source branch to be published.
+The pinned examples in this guide require the v0.15.0 tag and, for binary
+installs, its published release assets. Until then, install from a source
+checkout or choose an existing version from the GitHub releases page.
 
 ## Check PATH
 
@@ -65,7 +65,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 ```
 
 Alternatively, download `install.sh` from the release source, inspect it, and
-run `sh install.sh`. Use `--version v0.14.0` for an existing tag and
+run `sh install.sh`. Use `--version v0.15.0` for an existing tag and
 `--prefix /path/to/prefix` for a custom user-owned installation. The
 installer checks the matching release checksum, installs both commands,
 and updates installations it owns. Add `~/.local/bin` to PATH when using
@@ -87,7 +87,7 @@ From a source checkout run `cd packaging && makepkg -s`. Install its
 also contain the prebuilt Arch package.
 
 After a source tag is live, a maintainer can run
-`packaging/prepare-aur.sh v0.14.0 /path/to/new-aur-checkout` to generate the
+`packaging/prepare-aur.sh v0.15.0 /path/to/new-aur-checkout` to generate the
 source-based recipe and its `.SRCINFO`. The generator checks the source
 archive and computes its actual checksum. The source recipe is the initial
 choice because it builds against the current Arch libraries. A separate

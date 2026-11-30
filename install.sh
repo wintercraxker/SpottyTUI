@@ -72,7 +72,7 @@ esac
 asset=spotty-tui-linux-$arch.tar.gz
 if [ -n "$version" ]; then
     printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$' ||
-        fail 'Use a version tag like v0.14.0.'
+        fail 'Use a version tag like v0.15.0.'
     download=$repository/releases/download/$version
 else
     download=$repository/releases/latest/download

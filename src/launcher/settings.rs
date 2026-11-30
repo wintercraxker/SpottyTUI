@@ -267,10 +267,17 @@ const DISCORD: &[Field] = &[
         binding: None,
     },
 ];
+const MOTION_PROFILES: &[(crate::startup::MotionProfile, &str)] = &[
+    (crate::startup::MotionProfile::Full, "Full"),
+    (crate::startup::MotionProfile::Balanced, "Balanced"),
+    (crate::startup::MotionProfile::Minimal, "Minimal"),
+];
+
 const STARTUP: &[Field] = &[
     toggle!("Show splash", startup.enabled),
     toggle!("Quick startup", startup.quick),
     toggle!("Animate splash", startup.animate),
+    choice!("Animation profile", startup.motion_profile, MOTION_PROFILES),
     toggle!("Reduced motion", startup.reduced_motion),
     number!("Minimum display (ms)", startup.minimum_ms, 0, 5000, 100),
     choice!("Mascot rendering", startup.mascot, MASCOTS),
@@ -281,8 +288,16 @@ const PLAYER_SELECTION: &[(crate::config::SelectionMode, &str)] = &[
     (crate::config::SelectionMode::Automatic, "Automatic"),
     (crate::config::SelectionMode::Manual, "Manual"),
 ];
+const MINI_LAYOUTS: &[(crate::layout::MiniLayout, &str)] = &[
+    (crate::layout::MiniLayout::Auto, "Automatic"),
+    (crate::layout::MiniLayout::Horizontal, "Horizontal"),
+    (crate::layout::MiniLayout::Compact, "Compact"),
+    (crate::layout::MiniLayout::Lyrics, "Lyrics"),
+];
+
 const GENERAL: &[Field] = &[
     choice!("Default view", general.default_view, VIEWS),
+    choice!("Spotty Mini layout", general.mini_layout, MINI_LAYOUTS),
     choice!(
         "Player selection",
         general.player_selection,
@@ -519,6 +534,7 @@ const LYRIC_VIEWS: &[(crate::lyrics::View, &str)] = &[
     (crate::lyrics::View::Full, "Full"),
     (crate::lyrics::View::Focus, "Focus"),
     (crate::lyrics::View::Karaoke, "Karaoke"),
+    (crate::lyrics::View::Compact, "Compact"),
 ];
 const LYRICS: &[Field] = &[
     choice!("Lyrics view", lyrics.view, LYRIC_VIEWS),
@@ -555,7 +571,22 @@ const ADVANCED: &[Field] = &[
     account_field("Check for updates"),
 ];
 
-const HISTORY: &[Field] = &[toggle!("Record listening activity", history.enabled)];
+const TRACKING_MODES: &[(crate::history::Tracking, &str)] = &[
+    (crate::history::Tracking::Automatic, "Automatic"),
+    (crate::history::Tracking::Manual, "Manual"),
+    (crate::history::Tracking::Disabled, "Disabled"),
+];
+const HISTORY: &[Field] = &[Field {
+    label: "Listening recording",
+    value: |config, _| format!("‹ {} ›", name(config.history.tracking(), TRACKING_MODES)),
+    adjust: Some(|config, _, step| {
+        config
+            .history
+            .set_tracking(cycle(config.history.tracking(), step, TRACKING_MODES));
+    }),
+    edit: None,
+    binding: None,
+}];
 
 pub fn reset(config: &mut Config, category: usize) {
     let default = Config::default();

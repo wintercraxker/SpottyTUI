@@ -1,6 +1,9 @@
 mod account;
 mod keyring;
 mod storage;
+pub(crate) async fn open_project_link(uri: &str) -> bool {
+    account::open_browser(uri).await.is_ok()
+}
 pub use account::{AccountAction, AccountView, Enrollment, SecretField};
 
 use std::{
@@ -22,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
     time::{sleep, sleep_until},
 };
 
@@ -31,6 +34,8 @@ use storage::{Error, Vault};
 
 const ENDPOINT: &str = "https://ws.audioscrobbler.com/2.0/";
 const QUEUE_LIMIT: usize = 100;
+const CHART_TTL: Duration = Duration::from_secs(120);
+const CHART_CACHE_LIMIT: u64 = 256 * 1024;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -294,6 +299,7 @@ fn parse_reply(
     ))
 }
 
+#[derive(Clone)]
 struct Api {
     http: Client,
     credentials: Credentials,
@@ -365,45 +371,21 @@ impl Api {
         parse_reply(method, answer.status(), &data)
     }
 
-    async fn profile(&self, name: &str) -> Result<Dashboard> {
-        let params = [("user", name), ("limit", "10"), ("period", "overall")];
+    async fn profile(&self, name: &str, period: ChartPeriod) -> Result<Dashboard> {
+        let top = [
+            ("user", name),
+            ("limit", "50"),
+            ("period", period.parameter()),
+        ];
         let user = [("user", name)];
-        let newest = [("user", name), ("limit", "10")];
+        let newest = [("user", name), ("limit", "50")];
         let (profile, tracks, artists, albums, recent) = tokio::try_join!(
             self.call("user.getInfo", &user, false, false),
-            self.call("user.getTopTracks", &params, false, false),
-            self.call("user.getTopArtists", &params, false, false),
-            self.call("user.getTopAlbums", &params, false, false),
+            self.call("user.getTopTracks", &top, false, false),
+            self.call("user.getTopArtists", &top, false, false),
+            self.call("user.getTopAlbums", &top, false, false),
             self.call("user.getRecentTracks", &newest, false, false),
         )?;
-        let rows = |data: &Value, path: &str| {
-            data.pointer(path)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .take(10)
-                .filter_map(|item| {
-                    let name = safe_text(item.get("name")?.as_str()?);
-                    let artist = item
-                        .pointer("/artist/name")
-                        .or(item.pointer("/artist/#text"))
-                        .and_then(Value::as_str)
-                        .map(safe_text)
-                        .unwrap_or_default();
-                    let count = item
-                        .get("playcount")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    Some(
-                        [name, artist, count.to_string()]
-                            .into_iter()
-                            .filter(|part| !part.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    )
-                })
-                .collect()
-        };
         Ok(Dashboard {
             name: safe_text(
                 profile
@@ -411,18 +393,97 @@ impl Api {
                     .and_then(Value::as_str)
                     .unwrap_or(name),
             ),
-            totals: profile
-                .pointer("/user/playcount")
-                .and_then(Value::as_str)
-                .unwrap_or("—")
-                .to_owned(),
+            totals: number(profile.pointer("/user/playcount")),
+            registered: number(profile.pointer("/user/registered/unixtime"))
+                .and_then(|value| i64::try_from(value).ok()),
+            period,
+            updated: chrono::Utc::now().timestamp(),
+            weekly: Vec::new(),
+            total_pages: [
+                result_pages(&tracks, "/toptracks/@attr"),
+                result_pages(&artists, "/topartists/@attr"),
+                result_pages(&albums, "/topalbums/@attr"),
+                result_pages(&recent, "/recenttracks/@attr"),
+            ],
             lists: [
-                rows(&tracks, "/toptracks/track"),
-                rows(&artists, "/topartists/artist"),
-                rows(&albums, "/topalbums/album"),
-                rows(&recent, "/recenttracks/track"),
+                chart_rows(&tracks, "/toptracks/track"),
+                chart_rows(&artists, "/topartists/artist"),
+                chart_rows(&albums, "/topalbums/album"),
+                chart_rows(&recent, "/recenttracks/track"),
             ],
         })
+    }
+
+    async fn chart_page(
+        &self,
+        name: &str,
+        period: ChartPeriod,
+        section: usize,
+        page: u32,
+    ) -> Result<ChartPage> {
+        let page_number = page.to_string();
+        let mut params = vec![("user", name), ("limit", "50"), ("page", &page_number)];
+        if section != 3 {
+            params.push(("period", period.parameter()));
+        }
+        let (method, path, meta) = [
+            ("user.getTopTracks", "/toptracks/track", "/toptracks/@attr"),
+            (
+                "user.getTopArtists",
+                "/topartists/artist",
+                "/topartists/@attr",
+            ),
+            ("user.getTopAlbums", "/topalbums/album", "/topalbums/@attr"),
+            (
+                "user.getRecentTracks",
+                "/recenttracks/track",
+                "/recenttracks/@attr",
+            ),
+        ][section];
+        let data = self.call(method, &params, false, false).await?;
+        Ok(ChartPage {
+            section,
+            page,
+            total: result_pages(&data, meta).unwrap_or(page),
+            rows: chart_rows(&data, path),
+        })
+    }
+
+    async fn weekly(&self, name: &str, duration: ChartPeriod) -> Result<Vec<Week>> {
+        use futures_util::{StreamExt, TryStreamExt};
+        let data = self
+            .call("user.getWeeklyChartList", &[("user", name)], false, false)
+            .await?;
+        let weeks = week_ranges(&data, duration, chrono::Utc::now().timestamp());
+        futures_util::stream::iter(weeks.into_iter().map(|(from, to)| async move {
+            let start = from.to_string();
+            let end = to.to_string();
+            let params = [
+                ("user", name),
+                ("from", start.as_str()),
+                ("to", end.as_str()),
+            ];
+            let data = self
+                .call("user.getWeeklyTrackChart", &params, false, false)
+                .await?;
+            let scrobbles = data
+                .pointer("/weeklytrackchart/track")
+                .and_then(Value::as_array)
+                .and_then(|tracks| {
+                    tracks.iter().try_fold(0u64, |sum, track| {
+                        sum.checked_add(number(track.get("playcount"))?)
+                    })
+                });
+            Ok::<_, Failure>(Week {
+                from,
+                to,
+                scrobbles,
+            })
+        }))
+        .buffered(2)
+        .try_collect()
+        .await
+        .map_err(Into::into)
     }
 
     async fn submit(
@@ -530,19 +591,179 @@ pub async fn cli(operation: Operation, options: Options, path: PathBuf) -> Resul
         }
         Operation::Charts => {
             let session = record.session(&credentials)?;
-            let dashboard = Api::new(credentials)?.profile(&session.name).await?;
-            println!("{}", serde_json::to_string_pretty(&dashboard)?);
+            let dashboard = Api::new(credentials)?
+                .profile(&session.name, ChartPeriod::Overall)
+                .await?;
+            let lists = dashboard.lists.map(|rows| {
+                rows.into_iter()
+                    .take(10)
+                    .map(|row| {
+                        let count = row.count.map(|value| value.to_string()).unwrap_or_default();
+                        [row.name, row.artist, count]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let output = serde_json::json!({
+                "name": dashboard.name,
+                "totals": dashboard.totals.map_or_else(|| "—".into(), |value| value.to_string()),
+                "lists": lists,
+            });
+            println!("{}", serde_json::to_string_pretty(&output)?);
         }
         Operation::Status | Operation::Logout => unreachable!(),
     }
     Ok(())
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+pub enum ChartPeriod {
+    Week,
+    Month,
+    Quarter,
+    HalfYear,
+    Year,
+    #[default]
+    Overall,
+}
+
+impl ChartPeriod {
+    pub(crate) const PERIODS: [(Self, &'static str, &'static str); 6] = [
+        (Self::Week, "7day", "7 days"),
+        (Self::Month, "1month", "1 month"),
+        (Self::Quarter, "3month", "3 months"),
+        (Self::HalfYear, "6month", "6 months"),
+        (Self::Year, "12month", "12 months"),
+        (Self::Overall, "overall", "Overall"),
+    ];
+
+    #[cfg(test)]
+    pub fn next(self) -> Self {
+        Self::PERIODS[(self as usize + 1) % Self::PERIODS.len()].0
+    }
+
+    fn parameter(self) -> &'static str {
+        Self::PERIODS[self as usize].1
+    }
+
+    pub fn label(self) -> &'static str {
+        Self::PERIODS[self as usize].2
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ChartRow {
+    pub name: String,
+    pub artist: String,
+    pub album: String,
+    pub count: Option<u64>,
+    pub timestamp: Option<i64>,
+    pub now_playing: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Dashboard {
     pub name: String,
-    pub totals: String,
-    pub lists: [Vec<String>; 4],
+    pub totals: Option<u64>,
+    pub registered: Option<i64>,
+    pub period: ChartPeriod,
+    pub updated: i64,
+    pub lists: [Vec<ChartRow>; 4],
+    #[serde(default)]
+    pub total_pages: [Option<u32>; 4],
+    #[serde(default)]
+    pub weekly: Vec<Week>,
+}
+
+#[derive(Clone)]
+pub struct ChartPage {
+    pub section: usize,
+    pub page: u32,
+    pub total: u32,
+    pub rows: Vec<ChartRow>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Week {
+    pub from: i64,
+    pub to: i64,
+    pub scrobbles: Option<u64>,
+}
+
+fn result_pages(value: &Value, path: &str) -> Option<u32> {
+    u32::try_from(number(value.pointer(path)?.get("totalPages"))?)
+        .ok()
+        .filter(|count| *count > 0)
+}
+
+fn week_ranges(data: &Value, period: ChartPeriod, now: i64) -> Vec<(i64, i64)> {
+    let days = match period {
+        ChartPeriod::Week => 7,
+        ChartPeriod::Month => 30,
+        ChartPeriod::Quarter => 90,
+        ChartPeriod::HalfYear => 180,
+        ChartPeriod::Year => 365,
+        ChartPeriod::Overall => i64::MAX / 86_400,
+    };
+    let earliest = now.saturating_sub(days * 86_400);
+    let mut weeks: Vec<_> = data
+        .pointer("/weeklychartlist/chart")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let from = i64::try_from(number(item.get("from"))?).ok()?;
+            let to = i64::try_from(number(item.get("to"))?).ok()?;
+            (from < to && to <= now && to > earliest).then_some((from, to))
+        })
+        .collect();
+    weeks.sort_unstable();
+    weeks.dedup();
+    weeks.into_iter().rev().take(8).rev().collect()
+}
+
+fn number(input: Option<&Value>) -> Option<u64> {
+    let input = input?;
+    input.as_u64().or_else(|| input.as_str()?.parse().ok())
+}
+
+fn chart_rows(data: &Value, path: &str) -> Vec<ChartRow> {
+    data.pointer(path)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(50)
+        .filter_map(|item| {
+            let name = safe_text(item.get("name")?.as_str()?);
+            if name.trim().is_empty() {
+                return None;
+            }
+            let text = |paths: &[&str]| {
+                paths
+                    .iter()
+                    .find_map(|path| item.pointer(path)?.as_str())
+                    .map(safe_text)
+                    .unwrap_or_default()
+            };
+            let flag = item.pointer("/@attr/nowplaying");
+            let now_playing = flag.is_some_and(|value| {
+                value.as_bool() == Some(true) || value.as_str() == Some("true")
+            });
+            Some(ChartRow {
+                name,
+                artist: text(&["/artist/name", "/artist/#text"]),
+                album: text(&["/album/#text", "/album/name"]),
+                count: number(item.get("playcount")).filter(|_| !now_playing),
+                timestamp: number(item.pointer("/date/uts"))
+                    .and_then(|value| i64::try_from(value).ok())
+                    .filter(|_| !now_playing),
+                now_playing,
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -551,6 +772,8 @@ pub struct Status {
     pub problem: Option<&'static str>,
     ready: bool,
     pub dashboard: Option<Dashboard>,
+    pub chart_label: String,
+    pub chart_page: Option<ChartPage>,
     pub queued: usize,
     pub last_confirmed: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -579,7 +802,9 @@ impl Play {
 enum Job {
     Now(Play),
     Scrobble(Play),
-    Charts,
+    Charts(Option<ChartPeriod>, bool),
+    ChartPage(ChartPeriod, usize, u32),
+    Weekly(ChartPeriod),
 }
 
 #[derive(Default)]
@@ -713,6 +938,8 @@ impl LastFm {
                 problem: None,
                 ready: false,
                 dashboard: None,
+                chart_label: String::new(),
+                chart_page: None,
                 queued: 0,
                 last_confirmed: None,
             });
@@ -768,9 +995,21 @@ impl LastFm {
         pending::<()>().await;
     }
 
-    pub fn charts(&self) {
+    pub fn charts(&self, period: Option<ChartPeriod>, refresh: bool) {
         if let Some(queue) = &self.sender {
-            let _ = queue.try_send(Job::Charts);
+            let _ = queue.try_send(Job::Charts(period, refresh));
+        }
+    }
+
+    pub fn chart_page(&self, period: ChartPeriod, section: usize, page: u32) {
+        if let Some(queue) = &self.sender {
+            let _ = queue.try_send(Job::ChartPage(period, section, page));
+        }
+    }
+
+    pub fn weekly(&self, period: ChartPeriod) {
+        if let Some(queue) = &self.sender {
+            let _ = queue.try_send(Job::Weekly(period));
         }
     }
 
@@ -786,6 +1025,74 @@ impl LastFm {
 impl Drop for LastFm {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct CachedChart {
+    account: String,
+    data: Dashboard,
+}
+
+fn chart_path(directory: &Path, period: ChartPeriod) -> PathBuf {
+    directory.join(format!("charts-v1-{}.json", period.parameter()))
+}
+
+fn read_chart(path: &Path, account: &str, period: ChartPeriod) -> Option<Dashboard> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(CHART_CACHE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > CHART_CACHE_LIMIT {
+        return None;
+    }
+    let cached: CachedChart = serde_json::from_slice(&bytes).ok()?;
+    (cached.account == account && cached.data.period == period).then_some(cached.data)
+}
+
+fn save_chart(path: &Path, cached: CachedChart) -> Result<()> {
+    let data = serde_json::to_vec(&cached)?;
+    ensure!(
+        data.len() as u64 <= CHART_CACHE_LIMIT,
+        "Last.fm chart cache entry exceeds limit"
+    );
+    let directory = path
+        .parent()
+        .ok_or_else(|| anyhow!("Missing chart cache directory"))?;
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(&data)?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn fetch_charts(
+    tasks: &mut JoinSet<(ChartPeriod, Result<Dashboard>)>,
+    api: &Api,
+    name: &str,
+    period: ChartPeriod,
+) {
+    let api = api.clone();
+    let name = name.to_owned();
+    tasks.spawn(async move { (period, api.profile(&name, period).await) });
+}
+
+fn chart_rate_limited(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<Failure>().is_some_and(|failure| {
+        matches!(
+            failure,
+            Failure::Service { code: 29, .. } | Failure::Http(429)
+        )
+    })
+}
+
+async fn chart_deadline(deadline: Option<Instant>) {
+    if let Some(deadline) = deadline {
+        sleep_until(deadline.into()).await;
+    } else {
+        pending::<()>().await;
     }
 }
 
@@ -863,7 +1170,17 @@ async fn run(
         status.label = format!("Last.fm connected · {} pending", queued.len());
     });
     let mut next = Instant::now();
-    let mut next_charts = next;
+    let mut charts = JoinSet::new();
+    let mut pages = JoinSet::new();
+    let mut weekly = JoinSet::new();
+    let mut page_cache = BTreeMap::<(ChartPeriod, usize, u32), (Instant, ChartPage)>::new();
+    let mut weekly_cache = BTreeMap::<ChartPeriod, (Instant, Vec<Week>)>::new();
+    let mut selected_period = None;
+    let mut in_flight = None;
+    let mut cache = BTreeMap::<ChartPeriod, Option<Dashboard>>::new();
+    let mut chart_requests = BTreeMap::<ChartPeriod, Instant>::new();
+    let mut chart_backoff = None;
+    let mut refresh_at = None;
     let mut delay = Duration::from_secs(5);
     loop {
         let retry = async {
@@ -885,15 +1202,93 @@ async fn run(
                     }
                 }
                 Some(Job::Now(_)) => {}
-                Some(Job::Charts) if Instant::now() >= next_charts => {
-                    next_charts = Instant::now() + Duration::from_secs(15);
-                    update("Loading Last.fm charts…");
-                    match api.profile(&session.name).await {
-                        Ok(dashboard) => state.send_modify(|status| { status.label = "Last.fm charts updated".into(); status.dashboard = Some(dashboard); }),
-                        Err(error) => update(&error.to_string()),
+                Some(Job::Charts(period, refresh)) => {
+                    if period != selected_period {
+                        charts = JoinSet::new();
+                        pages = JoinSet::new();
+                        weekly = JoinSet::new();
+                        state.send_modify(|status| status.chart_page = None);
+                        in_flight = None;
+                    }
+                    selected_period = period;
+                    if let Some(period) = period {
+                        if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(period) {
+                            let path = chart_path(&directory, period);
+                            let account = account.clone();
+                            let stored = tokio::task::spawn_blocking(move || read_chart(&path, &account, period))
+                                .await.ok().flatten();
+                            slot.insert(stored);
+                        }
+                        let cached = cache.get(&period).and_then(Option::as_ref);
+                        let fresh = cached.is_some_and(|data| {
+                            (0..CHART_TTL.as_secs() as i64)
+                                .contains(&chrono::Utc::now().timestamp().saturating_sub(data.updated))
+                        });
+                        state.send_modify(|status| {
+                            status.dashboard = cached.cloned();
+                            status.chart_label = if fresh && !refresh {
+                                "Showing cached Last.fm charts"
+                            } else if cached.is_some() {
+                                "Refreshing Last.fm charts · showing cached data"
+                            } else {
+                                "Loading Last.fm charts…"
+                            }.into();
+                        });
+                        if in_flight.is_none() && (refresh || !fresh) {
+                            if chart_backoff.is_some_and(|until| Instant::now() < until) {
+                                state.send_modify(|status| status.chart_label = "Last.fm is rate limiting requests · try again shortly".into());
+                            } else if chart_requests.get(&period).is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+                                chart_requests.insert(period, Instant::now());
+                                fetch_charts(&mut charts, &api, &session.name, period);
+                                in_flight = Some(period);
+                            } else {
+                                state.send_modify(|status| status.chart_label = "Last.fm was contacted recently · wait before refreshing".into());
+                            }
+                        }
+                        refresh_at = Some(Instant::now() + CHART_TTL);
+                    } else {
+                        refresh_at = None;
                     }
                 }
-                Some(Job::Charts) => {}
+                Some(Job::ChartPage(period, section, page)) if Some(period) == selected_period => {
+                    pages = JoinSet::new();
+                    if page == 1 {
+                        state.send_modify(|status| {
+                            status.chart_page = None;
+                            status.chart_label = "Last.fm charts ready".into();
+                        });
+                    } else if let Some((time, chart)) = page_cache.get(&(period, section, page))
+                        && time.elapsed() < CHART_TTL
+                    {
+                        state.send_modify(|status| {
+                            status.chart_page = Some(chart.clone());
+                            status.chart_label = "Showing cached page".into();
+                        });
+                    } else if chart_backoff.is_some_and(|until| Instant::now() < until) {
+                        state.send_modify(|status| status.chart_label = "Last.fm is rate limiting requests".into());
+                    } else {
+                        let api = api.clone();
+                        let name = session.name.clone();
+                        pages.spawn(async move { (period, api.chart_page(&name, period, section, page).await) });
+                        state.send_modify(|status| status.chart_label = "Loading page…".into());
+                    }
+                }
+                Some(Job::Weekly(period)) if Some(period) == selected_period => {
+                    if let Some((time, weeks)) = weekly_cache.get(&period)
+                        && time.elapsed() < CHART_TTL
+                    {
+                        state.send_modify(|status| {
+                            if let Some(chart) = &mut status.dashboard { chart.weekly.clone_from(weeks); }
+                            status.chart_label = "Showing cached weekly charts".into();
+                        });
+                    } else if weekly.is_empty() && chart_backoff.is_none_or(|until| Instant::now() >= until) {
+                        let api = api.clone();
+                        let name = session.name.clone();
+                        weekly.spawn(async move { (period, api.weekly(&name, period).await) });
+                        state.send_modify(|status| status.chart_label = "Loading weekly charts…".into());
+                    }
+                }
+                Some(Job::ChartPage(..) | Job::Weekly(_)) => {}
                 Some(Job::Scrobble(track)) => {
                     if queued.len() == QUEUE_LIMIT { queued.pop_front(); }
                     if !queued.contains(&track) { queued.push_back(track); }
@@ -904,6 +1299,104 @@ async fn run(
                     });
                 }
             },
+            response = pages.join_next(), if !pages.is_empty() => {
+                if let Some(Ok((period, result))) = response && Some(period) == selected_period {
+                    match result {
+                        Ok(chart) => {
+                            if page_cache.len() >= 16 {
+                                page_cache.retain(|_, (at, _)| at.elapsed() < CHART_TTL);
+                                if page_cache.len() >= 16 { page_cache.pop_first(); }
+                            }
+                            page_cache.insert((period, chart.section, chart.page), (Instant::now(), chart.clone()));
+                            state.send_modify(|status| {
+                                status.chart_page = Some(chart);
+                                status.chart_label = "Last.fm charts ready".into();
+                            });
+                        }
+                        Err(error) => {
+                            if chart_rate_limited(&error) { chart_backoff = Some(Instant::now() + Duration::from_secs(60)); }
+                            state.send_modify(|status| {
+                                status.chart_label = if status.dashboard.is_some() {
+                                    format!("{error} · showing cached data")
+                                } else {
+                                    error.to_string()
+                                };
+                            });
+                        }
+                    }
+                }
+            }
+            response = weekly.join_next(), if !weekly.is_empty() => {
+                if let Some(Ok((period, result))) = response && Some(period) == selected_period {
+                    match result {
+                        Ok(weeks) => {
+                            weekly_cache.insert(period, (Instant::now(), weeks.clone()));
+                            if let Some(Some(dashboard)) = cache.get_mut(&period) {
+                                dashboard.weekly.clone_from(&weeks);
+                                let path = chart_path(&directory, period);
+                                let stored = CachedChart { account: account.clone(), data: dashboard.clone() };
+                                let _ = tokio::task::spawn_blocking(move || save_chart(&path, stored)).await;
+                            }
+                            state.send_modify(|status| {
+                                if let Some(chart) = &mut status.dashboard { chart.weekly = weeks; }
+                                status.chart_label = "Last.fm weekly charts ready".into();
+                            });
+                        }
+                        Err(error) => {
+                            if chart_rate_limited(&error) { chart_backoff = Some(Instant::now() + Duration::from_secs(60)); }
+                            state.send_modify(|status| {
+                                status.chart_label = if status.dashboard.is_some() {
+                                    format!("{error} · showing cached data")
+                                } else {
+                                    error.to_string()
+                                };
+                            });
+                        }
+                    }
+                }
+            }
+            response = charts.join_next(), if !charts.is_empty() => {
+                if let Some(Ok((period, response))) = response && Some(period) == selected_period {
+                    in_flight = None;
+                    match response {
+                        Ok(mut dashboard) => {
+                            if let Some((_, weeks)) = weekly_cache.get(&period) {
+                                dashboard.weekly.clone_from(weeks);
+                            }
+                            cache.insert(period, Some(dashboard.clone()));
+                            let path = chart_path(&directory, period);
+                            let cached = CachedChart { account: account.clone(), data: dashboard.clone() };
+                            let _ = tokio::task::spawn_blocking(move || save_chart(&path, cached)).await;
+                            state.send_modify(|status| {
+                                status.chart_label = "Last.fm charts ready".into();
+                                status.dashboard = Some(dashboard);
+                            });
+                        }
+                        Err(error) => {
+                            if chart_rate_limited(&error) {
+                                chart_backoff = Some(Instant::now() + Duration::from_secs(60));
+                            }
+                            state.send_modify(|status| {
+                                status.chart_label = if status.dashboard.is_some() {
+                                    format!("{error} · showing cached data")
+                                } else {
+                                    error.to_string()
+                                };
+                            });
+                        }
+                    }
+                }
+            }
+            _ = chart_deadline(refresh_at) => {
+                refresh_at = Some(Instant::now() + CHART_TTL);
+                if let Some(period) = selected_period
+                    && in_flight.is_none()
+                    && chart_backoff.is_none_or(|until| Instant::now() >= until)
+                {
+                    fetch_charts(&mut charts, &api, &session.name, period);
+                    in_flight = Some(period);
+                }
+            }
             _ = retry => {
                 let Some(track) = queued.front() else { continue; };
                 match api.submit(&session, track, true).await {
@@ -984,6 +1477,127 @@ async fn persist_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_the_old_chart_tasks_cancels_an_obsolete_request() {
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (mut reply, response) = tokio::sync::oneshot::channel::<()>();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async {
+            let _ = ready.send(());
+            response.await.ok();
+            ChartPeriod::Week
+        });
+        started.await.unwrap();
+        tasks = JoinSet::new();
+        tasks.spawn(async { ChartPeriod::Month });
+        assert_eq!(
+            tasks.join_next().await.unwrap().unwrap(),
+            ChartPeriod::Month
+        );
+        tokio::time::timeout(Duration::from_secs(1), reply.closed())
+            .await
+            .unwrap();
+    }
+    #[test]
+    fn chart_cache_is_private_bounded_and_scoped_to_account_and_period() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = chart_path(dir.path(), ChartPeriod::Week);
+        let data = Dashboard {
+            name: "Listener".into(),
+            totals: Some(123),
+            registered: None,
+            period: ChartPeriod::Week,
+            updated: 10,
+            lists: Default::default(),
+            total_pages: Default::default(),
+            weekly: Vec::new(),
+        };
+        save_chart(
+            &path,
+            CachedChart {
+                account: "account".into(),
+                data,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            read_chart(&path, "account", ChartPeriod::Week)
+                .unwrap()
+                .totals,
+            Some(123)
+        );
+        assert!(read_chart(&path, "other", ChartPeriod::Week).is_none());
+        assert!(read_chart(&path, "account", ChartPeriod::Overall).is_none());
+        fs::write(&path, vec![0u8; CHART_CACHE_LIMIT as usize + 1]).unwrap();
+        assert!(read_chart(&path, "account", ChartPeriod::Week).is_none());
+    }
+    #[test]
+    fn weekly_charts_require_completed_ranges_and_remote_page_counts_are_bounded() {
+        let now = 123 * 86_400;
+        let response = serde_json::json!({"weeklychartlist":{"chart":[
+            {"from": now - 600_000, "to": now - 1},
+            {"from": now - 600_000, "to": now - 1},
+            {"from": now - 1, "to": now + 86_400},
+            {"from": now - 3_000_000, "to": now - 2_000_000},
+            {"from": now - 1, "to": now - 1}
+        ]}});
+        assert_eq!(
+            week_ranges(&response, ChartPeriod::Week, now),
+            [(now - 600_000, now - 1)]
+        );
+        assert_eq!(week_ranges(&response, ChartPeriod::Overall, now).len(), 2);
+        assert_eq!(
+            result_pages(
+                &serde_json::json!({"toptracks":{"@attr":{"totalPages":"45"}}}),
+                "/toptracks/@attr"
+            ),
+            Some(45)
+        );
+        assert!(
+            result_pages(
+                &serde_json::json!({"@attr":{"totalPages":"100000000000"}}),
+                "/@attr"
+            )
+            .is_none()
+        );
+    }
+    #[test]
+    fn chart_periods_wrap_and_match_all_three_top_endpoints() {
+        let mut period = ChartPeriod::Overall;
+        for parameter in ["7day", "1month", "3month", "6month", "12month", "overall"] {
+            period = period.next();
+            assert_eq!(period.parameter(), parameter);
+        }
+    }
+
+    #[test]
+    fn chart_rows_keep_scrobbles_and_now_playing_distinct() {
+        let result = serde_json::json!({ "recenttracks": { "track": [
+            {"name":"Live","artist":{"#text":"Singer"},"album":{"#text":"Album"},
+             "@attr":{"nowplaying":"true"},"date":{"uts":"42"},"playcount":"8"},
+            {"name":"Previous","artist":{"name":"Singer"},"date":{"uts":"123"}},
+            {"name":"Bad date","date":{"uts":"nope"}},
+            {"name":""}
+        ]}});
+        let rows = chart_rows(&result, "/recenttracks/track");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].artist, "Singer");
+        assert_eq!(rows[0].album, "Album");
+        assert_eq!(
+            (rows[0].now_playing, rows[0].timestamp, rows[0].count),
+            (true, None, None)
+        );
+        assert_eq!(rows[1].timestamp, Some(123));
+        assert_eq!(rows[2].timestamp, None);
+        assert!(chart_rows(&result, "/unknown").is_empty());
+        assert_eq!(number(Some(&Value::from(500))), Some(500));
+    }
 
     #[test]
     fn disabled_options_create_no_channels_or_worker() {

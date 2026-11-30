@@ -18,7 +18,33 @@ pub enum Target {
     DiscordTest,
     Setting(usize, usize),
     RecentTracks,
+    Tracking(crate::history::Tracking),
+    LyricsOffset(Option<i64>),
+    SaveLyricsOffset,
     Track(crate::track_state::Action),
+}
+
+impl Target {
+    pub fn pin_id(&self) -> String {
+        match self {
+            Self::Page(page) => format!("page:{page:?}"),
+            Self::View(view) => format!("view:{view:?}"),
+            Self::Control(action) => format!("control:{action:?}"),
+            Self::Theme(name) => format!("theme:{name}"),
+            Self::Setting(category, row) => format!(
+                "setting:{}:{}",
+                settings::CATEGORIES[*category],
+                settings::fields(*category)[*row].label
+            ),
+            Self::Track(action) => format!("track:{action:?}"),
+            Self::Tracking(mode) => format!("tracking:{mode:?}"),
+            Self::LyricsOffset(value) => format!("lyrics:{value:?}"),
+            Self::SaveLyricsOffset => "lyrics:save".into(),
+            Self::RecentTracks => "history:recent".into(),
+            Self::DiscordTest => "system:discord-test".into(),
+            Self::Sleep => "playback:sleep".into(),
+        }
+    }
 }
 
 pub struct Entry {
@@ -36,7 +62,19 @@ impl Entry {
     }
 }
 
-pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Target>) -> Vec<Entry> {
+pub fn search(
+    query: &str,
+    page: Page,
+    themes: &[String],
+    recent: &VecDeque<Target>,
+    pinned: &[String],
+) -> Vec<Entry> {
+    let query = query.trim().to_lowercase();
+    let pin_ids: std::collections::BTreeMap<_, _> = pinned
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
     let pages = HOME
         .iter()
         .copied()
@@ -46,7 +84,13 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
         ])
         .map(|(page, title, detail)| Entry {
             target: Target::Page(page),
-            category: "Workspace",
+            category: match page {
+                Page::Player => "Playback",
+                Page::Themes | Page::Layout | Page::Keys | Page::Settings => "Customize",
+                Page::Lyrics | Page::Visualizer => "Music",
+                Page::History => "Statistics",
+                _ => "System",
+            },
             title: title.into(),
             detail,
             shortcut: match page {
@@ -61,9 +105,17 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
 
     let views = settings::VIEWS.iter().map(|&(view, title)| Entry {
         target: Target::View(view),
-        category: "Views",
-        title: format!("{title} view"),
-        detail: "Switch the player layout",
+        category: "Playback",
+        title: if view == View::Mini {
+            "Spotty Mini".into()
+        } else {
+            format!("{title} view")
+        },
+        detail: if view == View::Mini {
+            "Open the compact Mini player view"
+        } else {
+            "Switch the player layout"
+        },
         shortcut: Some(Action::View(view)),
     });
 
@@ -90,8 +142,9 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
 
     let picks = themes.iter().map(|name| Entry {
         target: Target::Theme(name.clone()),
-        category: "Themes",
-        title: name.replace('-', " "),
+        category: "Customize",
+        title: crate::theme::presets::collection_label(name)
+            .map_or_else(|| name.replace('-', " "), str::to_owned),
         detail: "Apply for this session",
         shortcut: None,
     });
@@ -103,8 +156,7 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
         detail: "Set or cancel automatic pause",
         shortcut: None,
     };
-    let query = query.trim().to_lowercase();
-    let search_settings = !query.is_empty();
+
     let preferences = settings::CATEGORIES
         .iter()
         .enumerate()
@@ -112,10 +164,10 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
             settings::fields(category)
                 .iter()
                 .enumerate()
-                .filter(move |(_, field)| field.binding.is_none() && search_settings)
+                .filter(|(_, field)| field.binding.is_none())
                 .map(move |(row, field)| Entry {
                     target: Target::Setting(category, row),
-                    category: "Settings",
+                    category: "Customize",
                     title: format!("{} · {title}", field.label),
                     detail: field.description(),
                     shortcut: None,
@@ -124,10 +176,40 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
     let discord_test = Entry {
         target: Target::DiscordTest,
         title: "Test Rich Presence".into(),
-        category: "Diagnostics",
+        category: "System",
         detail: "Briefly publish a labelled test activity through the Discord desktop client",
         shortcut: None,
     };
+    let lyrics = [
+        (
+            Target::LyricsOffset(Some(100)),
+            "Lyrics earlier",
+            "Advance lyrics sync by 100 ms",
+        ),
+        (
+            Target::LyricsOffset(Some(-100)),
+            "Lyrics later",
+            "Delay lyrics sync by 100 ms",
+        ),
+        (
+            Target::LyricsOffset(None),
+            "Reset lyrics offset",
+            "Restore the global lyrics sync offset",
+        ),
+        (
+            Target::SaveLyricsOffset,
+            "Save lyrics offset for track",
+            "Keep the timing adjustment for this song",
+        ),
+    ]
+    .into_iter()
+    .map(|(target, title, detail)| Entry {
+        target,
+        title: title.into(),
+        category: "Music",
+        detail,
+        shortcut: None,
+    });
     let local = [
         (
             Target::RecentTracks,
@@ -160,7 +242,19 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
         target,
         title: title.into(),
         detail,
-        category: "Local",
+        category: "Statistics",
+        shortcut: None,
+    });
+    let tracking = [
+        (crate::history::Tracking::Automatic, "Tracking automatic"),
+        (crate::history::Tracking::Manual, "Tracking manual"),
+        (crate::history::Tracking::Disabled, "Tracking disabled"),
+    ]
+    .map(|(mode, title)| Entry {
+        target: Target::Tracking(mode),
+        category: "Statistics",
+        title: title.into(),
+        detail: "Save the local listening history recording mode",
         shortcut: None,
     });
     let mut results: Vec<_> = pages
@@ -169,6 +263,8 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
         .chain([timer, discord_test])
         .chain(picks)
         .chain(local)
+        .chain(tracking)
+        .chain(lyrics)
         .chain(preferences)
         .enumerate()
         .filter_map(|(ordinal, entry)| {
@@ -179,10 +275,30 @@ pub fn search(query: &str, page: Page, themes: &[String], recent: &VecDeque<Targ
                 entry.detail.to_lowercase()
             );
             let score = if query.is_empty() {
+                let pinned_rank = (!pin_ids.is_empty())
+                    .then(|| pin_ids.get(entry.target.pin_id().as_str()).copied())
+                    .flatten();
                 let recent_rank = recent.iter().position(|target| *target == entry.target);
-                recent_rank.map_or(0, |pos| 100 - pos as i32)
-                    + i32::from(page == Page::Player && entry.category == "Playback") * 10
+                if let Some(index) = pinned_rank {
+                    300 - index as i32
+                } else if let Some(index) = recent_rank {
+                    200 - index as i32
+                } else {
+                    if matches!(entry.target, Target::Setting(..) | Target::Theme(_)) {
+                        return None;
+                    }
+                    let groups = if page == Page::Lyrics {
+                        ["Music", "Playback", "Customize", "Statistics", "System"]
+                    } else {
+                        ["Playback", "Music", "Customize", "Statistics", "System"]
+                    };
+                    100 - groups
+                        .iter()
+                        .position(|group| *group == entry.category)
+                        .unwrap_or(4) as i32
+                }
             } else if text == query
+                || (query == "mini" && entry.target == Target::View(View::Mini))
                 || text
                     .split_once(" · ")
                     .is_some_and(|(label, _)| label == query)
@@ -218,4 +334,39 @@ fn fuzzy(haystack: &str, query: &str) -> Option<i32> {
         previous = Some(index);
     }
     previous.map(|_| score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searches_context_aliases_and_dynamic_shortcuts() {
+        let recent = VecDeque::new();
+        let mini = Target::View(View::Mini);
+        assert_eq!(
+            search("mini", Page::Player, &[], &recent, &[])[0].target,
+            mini
+        );
+        assert_eq!(
+            search("", Page::Player, &[], &recent, &[mini.pin_id()])[0].target,
+            mini
+        );
+        assert!(
+            search("lyrics sync", Page::Home, &[], &recent, &[])
+                .iter()
+                .any(|entry| {
+                    entry.target == Target::LyricsOffset(Some(100)) && entry.category == "Music"
+                })
+        );
+        assert!(search("qzxqzxqzxqzx", Page::Home, &[], &recent, &[]).is_empty());
+        let next = search("next track", Page::Player, &[], &recent, &[]);
+        assert_eq!(
+            next[0].key(&Bindings::default()),
+            Bindings::default()
+                .keys(Action::Player(Command::Next))
+                .first()
+                .cloned()
+        );
+    }
 }

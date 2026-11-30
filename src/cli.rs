@@ -26,7 +26,10 @@ impl View {
     ];
 
     pub fn has_cover(self) -> bool {
-        matches!(self, Self::Classic | Self::Focus | Self::Spectrum)
+        matches!(
+            self,
+            Self::Classic | Self::Focus | Self::Spectrum | Self::Mini
+        )
     }
 }
 
@@ -38,6 +41,9 @@ pub struct Args {
     /// Start playback view without opening the launcher
     #[arg(long)]
     pub player: bool,
+    /// Open Spotty Mini in the current terminal
+    #[arg(long, conflicts_with = "view")]
+    pub mini: bool,
     /// Select album, terminal, a preset, or a custom theme
     #[arg(long)]
     pub theme: Option<String>,

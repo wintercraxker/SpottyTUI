@@ -477,11 +477,26 @@ impl Transition {
             self.target = target;
             self.start = now;
             self.duration = std::time::Duration::from_millis(ms.into());
+        } else if ms == 0 {
+            self.duration = std::time::Duration::ZERO;
         }
     }
 
     pub fn active(&self, now: std::time::Instant) -> bool {
         now.saturating_duration_since(self.start) < self.duration
+    }
+
+    pub fn deadline(
+        &self,
+        now: std::time::Instant,
+        interval: std::time::Duration,
+    ) -> Option<std::time::Instant> {
+        self.active(now).then(|| {
+            let elapsed = now.saturating_duration_since(self.start);
+            let remainder = elapsed.as_nanos() % interval.as_nanos();
+            (now + (interval - std::time::Duration::from_nanos(remainder as u64)))
+                .min(self.start + self.duration)
+        })
     }
 
     pub fn color(&self, now: std::time::Instant) -> Theme {
@@ -513,6 +528,25 @@ pub fn remember_palette(directory: &Path, palette: Palette) -> anyhow::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_fades_use_elapsed_time_and_reduce_motion_immediately() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let initial = presets::get("collection:ivory").unwrap();
+        let next = presets::get("collection:obsidian").unwrap();
+        let target = presets::get("collection:matcha").unwrap();
+        let mut fade = Transition::new(initial);
+        fade.select(next, start, 200);
+        let middle = start + Duration::from_millis(100);
+        assert_eq!(fade.color(middle), initial.interpolate(next, 0.5));
+        assert!(fade.deadline(middle, Duration::from_millis(33)).is_some());
+        let at_interrupt = fade.color(middle);
+        fade.select(target, middle, 200);
+        assert_eq!(fade.color(middle), at_interrupt);
+        fade.select(target, middle + Duration::from_millis(5), 0);
+        assert_eq!(fade.color(middle + Duration::from_millis(5)), target);
+        assert!(fade.deadline(middle, Duration::from_millis(16)).is_none());
+    }
 
     #[test]
     fn selects_fallback_until_matching_artwork_is_ready() {

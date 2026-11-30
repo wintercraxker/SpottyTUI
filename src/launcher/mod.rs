@@ -1,5 +1,9 @@
+mod about;
+mod analytics;
 mod commands;
+mod insights;
 mod navigation;
+mod palette;
 pub(crate) mod preview;
 mod screens;
 mod settings;
@@ -137,8 +141,13 @@ pub enum Effect {
     PickLyrics(usize),
     ClearHistory,
     ExportHistory,
-    FetchLastFm,
+    FetchLastFm(bool),
+    LastFmPage(i8),
+    LastFmWeekly,
     ToggleHistory,
+    SetHistoryMode(crate::history::Tracking),
+    PinCommand(String),
+    OpenUrl(&'static str),
     ThemeFile(studio::FileAction),
 }
 
@@ -205,6 +214,11 @@ pub struct Launcher {
     editing: Option<Editing>,
     pub(crate) tool_tab: usize,
     pub(crate) history_period: crate::history::Period,
+    pub(crate) lastfm_period: crate::music::lastfm::ChartPeriod,
+    pub(crate) lastfm_tab: usize,
+    pub(crate) history_hour: usize,
+    history_motion_at: Option<std::time::Instant>,
+    period_opened_at: Option<std::time::Instant>,
     pub(crate) tool_rows: usize,
     lyric_options: bool,
     pub(crate) first_run: bool,
@@ -214,6 +228,13 @@ pub struct Launcher {
     context_help: bool,
     recent: std::collections::VecDeque<commands::Target>,
     command_themes: Vec<String>,
+    palette_entries: Vec<commands::Entry>,
+    pinned_commands: Vec<String>,
+    has_player: bool,
+    has_track: bool,
+    palette_started: Option<std::time::Instant>,
+    palette_selection_at: Option<std::time::Instant>,
+    closing_palette: Option<(String, std::time::Instant)>,
     palette_row: usize,
     pub(crate) selection_started: Option<std::time::Instant>,
     pub(crate) title_started: Option<std::time::Instant>,
@@ -232,6 +253,7 @@ enum Editing {
     Key(crate::input::Action, bool),
     Reset(bool),
     ClearHistory,
+    HistoryPeriod(usize),
     Discard,
     Palette(String),
     Sleep(String),
@@ -255,6 +277,11 @@ impl Launcher {
             editing: None,
             tool_tab: 0,
             history_period: crate::history::Period::All,
+            lastfm_period: Default::default(),
+            lastfm_tab: 0,
+            history_hour: 0,
+            history_motion_at: None,
+            period_opened_at: None,
             tool_rows: 0,
             lyric_options: false,
             first_run: false,
@@ -264,6 +291,13 @@ impl Launcher {
             context_help: false,
             recent: std::collections::VecDeque::new(),
             command_themes: Vec::new(),
+            palette_entries: Vec::new(),
+            pinned_commands: Vec::new(),
+            has_player: false,
+            has_track: false,
+            palette_started: None,
+            palette_selection_at: None,
+            closing_palette: None,
             palette_row: 0,
             selection_started: None,
             title_started: None,
@@ -277,6 +311,7 @@ impl Launcher {
             Page::Home
         };
         self.page = page;
+        self.closing_palette = None;
         self.context_help = false;
         self.row = 0;
         self.selected = 0;
@@ -343,6 +378,7 @@ impl Launcher {
 
     pub fn close(&mut self) {
         self.page = self.origin;
+        self.closing_palette = None;
         self.draft = None;
         self.editing = None;
         self.theme_preview = None;
@@ -371,10 +407,121 @@ impl Launcher {
         !self.context_help && self.editing.is_none()
     }
 
+    pub fn command_context(&mut self, config: &Config, player: Option<&crate::player::Snapshot>) {
+        self.has_player = player.is_some();
+        self.has_track = player.is_some_and(|player| !player.track.title.is_empty());
+        if self.pinned_commands != config.general.pinned_commands {
+            self.pinned_commands
+                .clone_from(&config.general.pinned_commands);
+            self.filter_commands();
+        }
+    }
+
+    fn disabled_command(&self, target: &commands::Target) -> Option<&'static str> {
+        match target {
+            commands::Target::Control(_) if !self.has_player => {
+                Some("Connect an MPRIS player to use playback controls")
+            }
+            commands::Target::Track(_)
+            | commands::Target::LyricsOffset(_)
+            | commands::Target::SaveLyricsOffset
+                if !self.has_track =>
+            {
+                Some("Select a track first")
+            }
+            _ => None,
+        }
+    }
+
     pub fn open_palette(&mut self, themes: &Path) {
         self.palette_row = 0;
+        self.closing_palette = None;
         self.command_themes = crate::theme::list(themes);
         self.editing = Some(Editing::Palette(String::new()));
+        self.palette_started = Some(std::time::Instant::now());
+        self.palette_selection_at = self.palette_started;
+        self.filter_commands();
+    }
+
+    fn filter_commands(&mut self) {
+        if let Some(Editing::Palette(query)) = &self.editing {
+            self.palette_entries = commands::search(
+                query,
+                self.page,
+                &self.command_themes,
+                &self.recent,
+                &self.pinned_commands,
+            );
+        }
+    }
+
+    pub fn palette_deadline(
+        &self,
+        now: std::time::Instant,
+        options: crate::startup::Options,
+    ) -> Option<std::time::Instant> {
+        if options.motion_reduced() || self.context_help {
+            return None;
+        }
+        let end = match (&self.editing, &self.closing_palette) {
+            (Some(Editing::Palette(_)), _) => {
+                let open = self.palette_started?;
+                let selection = self.palette_selection_at.unwrap_or(open);
+                (open + std::time::Duration::from_millis(110))
+                    .max(selection + std::time::Duration::from_millis(95))
+            }
+            (None, Some((_, start))) => *start + std::time::Duration::from_millis(85),
+            _ => return None,
+        };
+        (now < end).then(|| (now + options.frame_interval()).min(end))
+    }
+
+    pub fn history_motion(&mut self) {
+        if self.page == Page::History {
+            self.history_motion_at = Some(std::time::Instant::now());
+        }
+    }
+
+    pub fn history_deadline(
+        &self,
+        now: std::time::Instant,
+        options: crate::startup::Options,
+    ) -> Option<std::time::Instant> {
+        if self.page != Page::History || options.motion_reduced() {
+            return None;
+        }
+        let started = if matches!(self.editing, Some(Editing::HistoryPeriod(_))) {
+            self.period_opened_at
+        } else if self.content_visible() {
+            self.history_motion_at
+        } else {
+            None
+        }?;
+        let end = started + std::time::Duration::from_millis(120);
+        (now < end).then(|| (now + options.frame_interval()).min(end))
+    }
+
+    fn history_ink(
+        &self,
+        theme: crate::theme::Theme,
+        now: std::time::Instant,
+        options: crate::startup::Options,
+    ) -> crate::theme::Theme {
+        if options.motion_reduced() {
+            return theme;
+        }
+        let Some(start) = self.history_motion_at else {
+            return theme;
+        };
+        let amount = (now.saturating_duration_since(start).as_secs_f32() / 0.12).min(1.);
+        if amount >= 1. {
+            return theme;
+        }
+        crate::theme::Theme {
+            selection: crate::theme::blend_color(theme.title, theme.selection, amount),
+            visualizer: crate::theme::blend_color(theme.title, theme.visualizer, amount),
+            ..theme
+        }
     }
 
     pub fn toggle_context(&mut self) {
@@ -453,6 +600,8 @@ impl Launcher {
                 }
                 buffer.push(character);
             }
+            self.palette_row = 0;
+            self.filter_commands();
             return Effect::None;
         }
         let translated;
@@ -497,6 +646,8 @@ impl Launcher {
         if self.context_help {
             let count = if self.page == Page::Player {
                 13
+            } else if self.page == Page::History {
+                self.history_hints(config, true).len()
             } else {
                 navigation::primary(self.page).len() + navigation::secondary(self.page).len()
             };
@@ -512,6 +663,29 @@ impl Launcher {
         }
         if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
             return Effect::Exit;
+        }
+        if self.page == Page::History {
+            if let Some(action) = config.keybindings.history_action(*key) {
+                return self.history_navigation(action, config.history.tracking());
+            }
+            if matches!(key.code, KeyCode::Left | KeyCode::Right) && key.modifiers.is_empty() {
+                let previous = key.code == KeyCode::Left;
+                if self.tool_tab == 6 {
+                    use crate::input::HistoryAction;
+                    return self.history_navigation(
+                        if previous {
+                            HistoryAction::PreviousSection
+                        } else {
+                            HistoryAction::NextSection
+                        },
+                        config.history.tracking(),
+                    );
+                }
+                if self.tool_tab == 4 {
+                    self.history_hour = (self.history_hour + if previous { 23 } else { 1 }) % 24;
+                    return Effect::None;
+                }
+            }
         }
         if self.page == Page::Help
             && config.keybindings.assigned(*key) == Some(crate::input::Action::Help)
@@ -624,8 +798,8 @@ impl Launcher {
                         self.editing = Some(Editing::Studio(studio::Prompt::new(kind)));
                         Effect::None
                     }
-                    KeyCode::Char('+') => Effect::OffsetLyrics(Some(250)),
-                    KeyCode::Char('-') => Effect::OffsetLyrics(Some(-250)),
+                    KeyCode::Char('+') => Effect::OffsetLyrics(Some(100)),
+                    KeyCode::Char('-') => Effect::OffsetLyrics(Some(-100)),
                     KeyCode::Char('0') => Effect::OffsetLyrics(None),
                     KeyCode::Char('s' | 'S') => {
                         self.selected = 0;
@@ -657,28 +831,6 @@ impl Launcher {
                 }
                 KeyCode::Enter if self.page == Page::Players && self.tool_rows > 0 => {
                     return Effect::PickPlayer(self.selected.min(self.tool_rows - 1));
-                }
-                KeyCode::Tab if self.page == Page::History => {
-                    self.tool_tab = (self.tool_tab + 1) % 9;
-                    self.selected = 0;
-                }
-                KeyCode::Char('f' | 'F') if self.page == Page::History => {
-                    self.tool_tab = 6;
-                    self.selected = 0;
-                    return Effect::FetchLastFm;
-                }
-                KeyCode::Char('w' | 'W') if self.page == Page::History => {
-                    self.history_period = self.history_period.next();
-                    self.selected = 0;
-                }
-                KeyCode::Char('e' | 'E') if self.page == Page::History => {
-                    return Effect::ExportHistory;
-                }
-                KeyCode::Char('d' | 'D') if self.page == Page::History => {
-                    self.editing = Some(Editing::ClearHistory)
-                }
-                KeyCode::Char('t' | 'T') if self.page == Page::History => {
-                    return Effect::ToggleHistory;
                 }
                 code => {
                     navigate(&mut self.selected, self.tool_rows, code);
@@ -773,7 +925,14 @@ impl Launcher {
             Page::Help => {
                 crate::ui::help::scroll(event, &mut self.help_scroll);
             }
-            Page::About if key.code == KeyCode::Enter => self.close(),
+            Page::About => {
+                if key.code == KeyCode::Enter {
+                    return Effect::OpenUrl(
+                        about::LINKS[self.selected.min(about::LINKS.len() - 1)].2,
+                    );
+                }
+                navigate(&mut self.selected, about::LINKS.len(), key.code);
+            }
             _ => {}
         }
         Effect::None
@@ -885,9 +1044,90 @@ impl Launcher {
         })
     }
 
+    fn history_navigation(
+        &mut self,
+        action: crate::input::HistoryAction,
+        tracking: crate::history::Tracking,
+    ) -> Effect {
+        use crate::input::HistoryAction::*;
+        let remote = self.tool_tab == 6;
+        match action {
+            NextSection | PreviousSection => {
+                self.history_motion();
+                self.selected = 0;
+                let backward = action == PreviousSection;
+                if remote {
+                    self.lastfm_tab = (self.lastfm_tab + if backward { 5 } else { 1 }) % 6;
+                    if self.lastfm_tab == 4 {
+                        return Effect::LastFmWeekly;
+                    }
+                } else {
+                    const LOCAL: [usize; 8] = [0, 1, 2, 3, 4, 5, 7, 8];
+                    let current = self.tool_tab - usize::from(self.tool_tab >= 7);
+                    self.tool_tab = LOCAL[(current + if backward { 7 } else { 1 }) % LOCAL.len()];
+                }
+            }
+            LastFm => {
+                self.tool_tab = 6;
+                if !remote {
+                    self.history_motion();
+                    self.selected = 0;
+                }
+                return Effect::FetchLastFm(remote);
+            }
+            Local if remote => {
+                self.history_motion();
+                self.tool_tab = 0;
+                self.selected = 0;
+            }
+            Period => {
+                self.period_opened_at = Some(std::time::Instant::now());
+                self.editing = Some(Editing::HistoryPeriod(if remote {
+                    self.lastfm_period as usize
+                } else {
+                    self.history_period as usize
+                }))
+            }
+            TrackingMode if !remote => return Effect::SetHistoryMode(tracking.next()),
+            ToggleTracking if !remote => return Effect::ToggleHistory,
+            Export if !remote => return Effect::ExportHistory,
+            Delete if !remote => self.editing = Some(Editing::ClearHistory),
+            PreviousPage | NextPage if remote && matches!(self.lastfm_tab, 1..=3 | 5) => {
+                self.selected = 0;
+                return Effect::LastFmPage(if action == PreviousPage { -1 } else { 1 });
+            }
+            RefreshActivity if remote && self.lastfm_tab == 4 => return Effect::LastFmWeekly,
+            LastFmSettings if remote => return Effect::OpenSetting(settings::LASTFM_CATEGORY, 0),
+            _ => {}
+        }
+        Effect::None
+    }
+
     fn edit_key(&mut self, key: KeyEvent, themes: &Path) -> Effect {
         if key.code == KeyCode::Esc {
-            self.editing = None;
+            if let Some(Editing::Palette(query)) = self.editing.take() {
+                self.closing_palette = Some((query, std::time::Instant::now()));
+            }
+            return Effect::None;
+        }
+        if let Some(Editing::HistoryPeriod(choice)) = &mut self.editing {
+            if key.code == KeyCode::Enter {
+                let choice = *choice;
+                self.editing = None;
+                self.selected = 0;
+                self.history_motion();
+                if self.tool_tab == 6 {
+                    let period = crate::music::lastfm::ChartPeriod::PERIODS[choice].0;
+                    if period != self.lastfm_period {
+                        self.lastfm_period = period;
+                        return Effect::FetchLastFm(false);
+                    }
+                } else {
+                    self.history_period = crate::history::Period::ALL[choice];
+                }
+            } else {
+                navigate(choice, crate::history::Period::ALL.len(), key.code);
+            }
             return Effect::None;
         }
         if let Some(Editing::ResetView(view)) = self.editing {
@@ -953,13 +1193,27 @@ impl Launcher {
             return Effect::None;
         }
         if let Some(Editing::Palette(query)) = &mut self.editing {
-            let matches = commands::search(query, self.page, &self.command_themes, &self.recent);
+            let previous_row = self.palette_row;
+            let matches = &self.palette_entries;
             match key.code {
+                KeyCode::F(2) => {
+                    if let Some(entry) = matches.get(self.palette_row) {
+                        return Effect::PinCommand(entry.target.pin_id());
+                    }
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    query.clear();
+                    self.palette_row = 0;
+                    self.filter_commands();
+                }
                 KeyCode::Enter => {
                     let Some(entry) = matches.get(self.palette_row) else {
                         return Effect::None;
                     };
                     let target = entry.target.clone();
+                    if let Some(reason) = self.disabled_command(&target) {
+                        return Effect::Notice(reason);
+                    }
                     if self.dirty
                         && self.draft.is_some()
                         && (matches!(
@@ -967,6 +1221,8 @@ impl Launcher {
                             commands::Target::Page(_)
                                 | commands::Target::View(_)
                                 | commands::Target::RecentTracks
+                                | commands::Target::LyricsOffset(_)
+                                | commands::Target::SaveLyricsOffset
                         ) || (matches!(target, commands::Target::Setting(_, _))
                             && self.page != Page::Settings))
                     {
@@ -997,7 +1253,10 @@ impl Launcher {
                             Effect::None
                         }
                         commands::Target::RecentTracks => Effect::OpenRecent,
+                        commands::Target::Tracking(mode) => Effect::SetHistoryMode(mode),
                         commands::Target::Track(action) => Effect::Track(action),
+                        commands::Target::LyricsOffset(delta) => Effect::OffsetLyrics(delta),
+                        commands::Target::SaveLyricsOffset => Effect::SaveLyricSettings,
                         commands::Target::DiscordTest => Effect::TestDiscord,
                         commands::Target::Sleep => {
                             self.editing = Some(Editing::Sleep(String::new()));
@@ -1008,6 +1267,7 @@ impl Launcher {
                 KeyCode::Backspace => {
                     query.pop();
                     self.palette_row = 0;
+                    self.filter_commands();
                 }
                 KeyCode::Char(value)
                     if !value.is_control()
@@ -1018,10 +1278,16 @@ impl Launcher {
                 {
                     query.push(value);
                     self.palette_row = 0;
+                    self.filter_commands();
                 }
                 _ => {
                     navigate(&mut self.palette_row, matches.len(), key.code);
                 }
+            }
+            if self.palette_row != previous_row
+                || matches!(key.code, KeyCode::Backspace | KeyCode::Char(_))
+            {
+                self.palette_selection_at = Some(std::time::Instant::now());
             }
             return Effect::None;
         }
@@ -1293,5 +1559,49 @@ mod tests {
         assert!(matches!(launcher.editing, Some(Editing::Discard)));
         press(&mut launcher, &config, KeyCode::Enter);
         assert_eq!(launcher.page, Page::Player);
+    }
+}
+
+#[cfg(test)]
+mod history_navigation_tests {
+    use super::*;
+
+    #[test]
+    fn customized_switches_period_confirmation_and_reverse_sections_use_the_same_bindings() {
+        use crate::history::Period;
+        let mut launcher = Launcher::new(false);
+        let config =
+            Config::parse("[keybindings.history]\nnext_section = 'alt+j'\nperiod = 'alt+w'")
+                .unwrap();
+        let root = Path::new(".");
+        launcher.open(Page::History, &config, 0, root);
+        let send = |launcher: &mut Launcher, code, modifiers| {
+            launcher.handle(
+                &Event::Key(KeyEvent::new(code, modifiers)),
+                &config,
+                0,
+                root,
+            )
+        };
+        let _ = send(&mut launcher, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(launcher.tool_tab, 8);
+        let _ = send(&mut launcher, KeyCode::Char('j'), KeyModifiers::ALT);
+        assert_eq!(launcher.tool_tab, 0);
+        let _ = send(&mut launcher, KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(launcher.editing.is_none());
+        let _ = send(&mut launcher, KeyCode::Char('w'), KeyModifiers::ALT);
+        let _ = send(&mut launcher, KeyCode::Down, KeyModifiers::NONE);
+        let _ = send(&mut launcher, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(launcher.history_period, Period::All);
+        let _ = send(&mut launcher, KeyCode::Char('w'), KeyModifiers::ALT);
+        let _ = send(&mut launcher, KeyCode::Down, KeyModifiers::NONE);
+        let _ = send(&mut launcher, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(launcher.history_period, Period::Today);
+        assert!(matches!(
+            send(&mut launcher, KeyCode::Char('f'), KeyModifiers::NONE),
+            Effect::FetchLastFm(false)
+        ));
+        let _ = send(&mut launcher, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(launcher.lastfm_tab, 5);
     }
 }

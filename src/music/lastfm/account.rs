@@ -479,7 +479,7 @@ pub(super) async fn complete_authorization(
     Ok(session)
 }
 
-async fn open_browser(uri: &str) -> Result<()> {
+pub(crate) async fn open_browser(uri: &str) -> Result<()> {
     let opened = timeout(Duration::from_secs(15), async {
         let connection = zbus::Connection::session().await?;
         let unique = connection
@@ -487,7 +487,7 @@ async fn open_browser(uri: &str) -> Result<()> {
             .context("Desktop session bus unavailable")?;
         let sender = unique.trim_start_matches(':').replace('.', "_");
         // Each request opens its own bus connection and uses a unique request path.
-        let token = "spotty_lastfm";
+        let token = "spotty_browser";
         let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
         let request = zbus::Proxy::new(
             &connection,

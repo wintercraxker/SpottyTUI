@@ -256,9 +256,10 @@ async fn spectrum(options: &Options, frames: &watch::Sender<Feed>) -> Result<()>
     anyhow::bail!("Audio stream unavailable · check the output and selected backend.")
 }
 
-fn filter_input(samples: &mut [f32], previous: &[f32], options: &Options) {
+fn filter_input(samples: &mut [f32], previous: &[f32], options: &Options, elapsed: Duration) {
+    let frames = elapsed.as_secs_f32() * 24.;
     let gain = f32::from(options.sensitivity) / 100.;
-    let retain = f32::from(options.smoothing) / 100.;
+    let retain = (f32::from(options.smoothing) / 100.).powf(frames);
     for (index, value) in samples.iter_mut().enumerate() {
         let scaled = (*value * gain).clamp(-1., 1.);
         *value = previous.get(index).map_or(scaled, |&old| {
@@ -292,11 +293,14 @@ async fn cava(method: &'static str, options: &Options, frames: &watch::Sender<Fe
         .kill_on_drop(true)
         .spawn()?;
     let mut envelope = Vec::new();
+    let mut last_frame = tokio::time::Instant::now();
     let mut last = Vec::new();
     let mut lines = BufReader::new(child.stdout.take().context("missing CAVA output")?).lines();
     while let Some(line) = timeout(Duration::from_secs(3), lines.next_line()).await?? {
         if let Some(mut samples) = parse_frame(&line, options.bars) {
-            filter_input(&mut samples, &envelope, options);
+            let now = tokio::time::Instant::now();
+            filter_input(&mut samples, &envelope, options, now - last_frame);
+            last_frame = now;
             envelope.clone_from(&samples);
             for sample in &mut samples {
                 *sample = (*sample * 1000.).round() / 1000.;
@@ -640,11 +644,31 @@ mod filter_tests {
         let mut old = [0.002];
         for _ in 0..85 {
             let mut sample = [0.0];
-            filter_input(&mut sample, &old, &options);
+            filter_input(
+                &mut sample,
+                &old,
+                &options,
+                Duration::from_secs_f32(1. / 24.),
+            );
             assert!(sample[0] < old[0]);
             old = sample;
         }
         assert!((old[0] * 1000.).round() == 0.);
+    }
+
+    #[test]
+    fn attack_and_decay_agree_at_different_update_rates() {
+        let options = Options::default();
+        for target in [0., 1.] {
+            let last = [0.5];
+            let mut combined = [target];
+            filter_input(&mut combined, &last, &options, Duration::from_millis(100));
+            let mut first = [target];
+            filter_input(&mut first, &last, &options, Duration::from_millis(40));
+            let mut second = [target];
+            filter_input(&mut second, &first, &options, Duration::from_millis(60));
+            assert!((combined[0] - second[0]).abs() < 0.000_001);
+        }
     }
 
     #[test]
@@ -655,7 +679,14 @@ mod filter_tests {
             ..Options::default()
         };
         let mut frame = [0.25, -1.0, 0.75];
-        filter_input(&mut frame, &[0.0, 0.0, 0.25], &options);
-        assert_eq!(frame, [0.25, -0.5, 0.625]);
+        filter_input(
+            &mut frame,
+            &[0.0, 0.0, 0.25],
+            &options,
+            Duration::from_secs_f32(1. / 24.),
+        );
+        for (actual, expected) in frame.into_iter().zip([0.25, -0.5, 0.625]) {
+            assert!((actual - expected).abs() < 0.000_001);
+        }
     }
 }

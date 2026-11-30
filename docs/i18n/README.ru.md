@@ -82,7 +82,7 @@ Spotty TUI позволяет управлять Spotify и другими пл�
 Скачайте `install.sh` из последнего выпуска, ознакомьтесь с его содержимым и выполните:
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 Установщик проверяет контрольные суммы SHA-256 перед заменой файлов и сохраняет настройки и историю прослушивания.
@@ -102,7 +102,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 Скачайте пакет Arch Linux из файлов выпуска:
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Установка через Cargo
@@ -110,7 +110,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 Установите версию напрямую по тегу выпуска:
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### Установка из исходного кода

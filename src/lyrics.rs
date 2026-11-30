@@ -25,6 +25,7 @@ pub enum View {
     Full,
     Focus,
     Karaoke,
+    Compact,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -191,6 +192,7 @@ pub struct Lines {
     pub source: Source,
     pub rows: Vec<String>,
     timestamps: Vec<i64>,
+    words: std::collections::BTreeMap<usize, Vec<(i64, usize)>>,
 }
 
 impl Lines {
@@ -202,6 +204,23 @@ impl Lines {
         self.timestamps
             .partition_point(|ms| ms.saturating_mul(1000) <= position_us)
             .checked_sub(1)
+    }
+
+    pub fn word_at(&self, index: usize, position_us: i64) -> Option<std::ops::Range<usize>> {
+        let cues = self.words.get(&index)?;
+        let current = cues.partition_point(|(ms, _)| ms.saturating_mul(1000) <= position_us);
+        let (_, start) = cues.get(current.checked_sub(1)?)?;
+        let end = cues
+            .get(current)
+            .map_or(self.rows[index].len(), |(_, byte)| *byte);
+        (*start < end).then_some(*start..end)
+    }
+
+    fn next_word(&self, position_us: i64) -> Option<i64> {
+        let index = self.current(position_us)?;
+        let cues = self.words.get(&index)?;
+        let next = cues.partition_point(|(ms, _)| ms.saturating_mul(1000) <= position_us);
+        cues.get(next).map(|(time, _)| *time)
     }
 
     pub fn synced(&self) -> bool {
@@ -229,13 +248,15 @@ impl Editor {
             let timestamp = timestamp.context("Timestamp every line before exporting")?;
             ensure!(timestamp >= previous, "Timestamps must follow line order");
             use std::fmt::Write as _;
-            writeln!(
-                &mut result,
-                "[{:02}:{:02}.{:03}]{line}",
-                timestamp / 60_000,
-                timestamp / 1000 % 60,
-                timestamp % 1000
-            )?;
+            for line in line.split('\n') {
+                writeln!(
+                    &mut result,
+                    "[{:02}:{:02}.{:03}]{line}",
+                    timestamp / 60_000,
+                    timestamp / 1000 % 60,
+                    timestamp % 1000
+                )?;
+            }
             previous = timestamp;
         }
         Ok(result)
@@ -334,7 +355,8 @@ impl Lyrics {
             View::Auto => View::Full,
             View::Full => View::Focus,
             View::Focus => View::Karaoke,
-            View::Karaoke => View::Auto,
+            View::Karaoke => View::Compact,
+            View::Compact => View::Auto,
         };
     }
 
@@ -431,15 +453,45 @@ impl Lyrics {
         });
     }
 
-    pub fn player_line(&self, snapshot: &crate::player::Snapshot, now: Instant) -> Option<&str> {
+    pub fn player_context(
+        &self,
+        snapshot: &crate::player::Snapshot,
+        now: Instant,
+    ) -> [Option<&str>; 3] {
         let Status::Ready(lines) = &self.status else {
-            return match self.status {
-                Status::Loading => Some("Looking up lyrics…"),
-                _ => None,
-            };
+            return [
+                None,
+                match self.status {
+                    Status::Loading => Some("Looking up lyrics…"),
+                    Status::Missing => Some("No lyrics found"),
+                    Status::Instrumental => Some("Instrumental track"),
+                    Status::Error | Status::LocalError | Status::Limited => {
+                        Some("Lyrics unavailable")
+                    }
+                    _ => None,
+                },
+                None,
+            ];
         };
-        let line = lines.current(self.position(snapshot.position(now)))?;
-        lines.rows.get(line).map(String::as_str)
+        if !lines.synced() {
+            return [None, Some("Plain lyrics available in Lyrics"), None];
+        }
+        let Some(line) = lines.current(self.position(snapshot.position(now))) else {
+            return [None; 3];
+        };
+        let at = |index| lines.rows.get(index).map(String::as_str);
+        [line.checked_sub(1).and_then(at), at(line), at(line + 1)]
+    }
+
+    pub fn offset_label(&self) -> String {
+        match self.offset_ms {
+            0 => "Lyrics sync: 0 ms".into(),
+            offset => format!(
+                "Lyrics {}: {} ms",
+                if offset > 0 { "earlier" } else { "later" },
+                offset.unsigned_abs()
+            ),
+        }
     }
 
     pub fn position(&self, position_us: i64) -> i64 {
@@ -460,15 +512,22 @@ impl Lyrics {
                     return None;
                 };
                 let position = self.position(snapshot.position(now));
-                let next = lines.timestamps.get(
-                    lines
-                        .timestamps
-                        .partition_point(|ms| ms.saturating_mul(1000) <= position),
-                )?;
+                let next_line = lines
+                    .timestamps
+                    .get(
+                        lines
+                            .timestamps
+                            .partition_point(|ms| ms.saturating_mul(1000) <= position),
+                    )
+                    .copied();
+                let next_word = (self.view == View::Karaoke && self.manual.is_none())
+                    .then(|| lines.next_word(position))
+                    .flatten();
+                let next = next_line.into_iter().chain(next_word).min()?;
                 let delay =
                     next.saturating_mul(1000).saturating_sub(position) as f64 / snapshot.rate;
                 now.checked_add(Duration::from_micros(
-                    delay.clamp(2_000., 86_400_000_000.) as u64
+                    delay.ceil().clamp(1., 86_400_000_000.) as u64,
                 ))
             });
         self.follow_at.into_iter().chain(next).min()
@@ -703,9 +762,10 @@ async fn lookup(client: &Client, query: &Query) -> Result<Option<Reply>> {
     let title = query.track_name.to_lowercase();
     let artist = query.artist_name.to_lowercase();
     let tight = query.duration.is_some() && !query.album_name.is_empty();
+    let search_title = version(&title).map_or_else(|| edition(&title), |(base, _)| base);
     url.query_pairs_mut()
         .clear()
-        .append_pair("track_name", if tight { edition(&title) } else { &title })
+        .append_pair("track_name", if tight { search_title } else { &title })
         .append_pair(
             "artist_name",
             if tight { lead_artist(&artist) } else { &artist },
@@ -741,7 +801,12 @@ fn rank(query: &Query, reply: &Reply) -> Option<(bool, bool, bool, bool, bool, i
     let exact_artist = artist == expected_artist;
     // Alias and collaboration matches require confirmation from the album and duration.
     let verified = query.duration.is_some() && album;
-    if !(exact_title || verified && edition(&title) == edition(&expected_title))
+    let equivalent = match (version(&title), version(&expected_title)) {
+        (Some(candidate), Some(expected)) => candidate == expected,
+        (None, None) => edition(&title) == edition(&expected_title),
+        _ => false,
+    };
+    if !(exact_title || verified && equivalent)
         || !(exact_artist || verified && lead_artist(&artist) == lead_artist(&expected_artist))
         || (query.duration.is_none() && !query.album_name.is_empty() && !album)
     {
@@ -755,6 +820,16 @@ fn rank(query: &Query, reply: &Reply) -> Option<(bool, bool, bool, bool, bool, i
         reply.plain_lyrics.is_some() || reply.instrumental,
         -(difference * 1000.) as i64,
     ))
+}
+
+fn version(title: &str) -> Option<(&str, &str)> {
+    [" - ", " (", " ["].into_iter().find_map(|separator| {
+        let (name, suffix) = edition(title).rsplit_once(separator)?;
+        let suffix = suffix.trim_end_matches([')', ']']).trim();
+        let kind = suffix.split_whitespace().next()?;
+        (matches!(kind, "live" | "acoustic" | "remix") || suffix.ends_with(" remix"))
+            .then_some((name.trim(), suffix))
+    })
 }
 
 fn edition(title: &str) -> &str {
@@ -884,6 +959,7 @@ fn decode(reply: Option<Reply>) -> Status {
             source: Source::Lrclib,
             rows: plain.lines().map(clean).collect(),
             timestamps: Vec::new(),
+            words: Default::default(),
         });
     }
     Status::Missing
@@ -896,6 +972,7 @@ fn clean(text: &str) -> String {
 }
 
 fn parse_lrc(text: &str) -> Option<Lines> {
+    let text = text.trim_start_matches('\u{feff}');
     let offset = text
         .lines()
         .find_map(|line| {
@@ -918,18 +995,88 @@ fn parse_lrc(text: &str) -> Option<Lines> {
             timestamps.push(ms.saturating_add(offset));
             line = rest;
         }
-        lines.extend(timestamps.into_iter().map(|ms| (ms, clean(line.trim()))));
+        if timestamps.is_empty() {
+            continue;
+        }
+        let (text, mut cues) = enhanced_words(line.trim(), offset);
+        if timestamps.len() != 1 || cues.first().is_some_and(|(ms, _)| *ms < timestamps[0]) {
+            cues.clear();
+        }
+        for &time in &timestamps[..timestamps.len() - 1] {
+            lines.push((time, text.clone(), Vec::new()));
+        }
+        lines.push((*timestamps.last()?, text, cues));
     }
     if lines.is_empty() {
         return None;
     }
-    lines.sort_by_key(|&(ms, _)| ms);
-    let (timestamps, rows) = lines.into_iter().unzip();
+    lines.sort_by_key(|(ms, _, _)| *ms);
+    let mut timestamps = Vec::with_capacity(lines.len());
+    let mut rows: Vec<String> = Vec::with_capacity(lines.len());
+    let mut words = std::collections::BTreeMap::new();
+    let mut unique = std::collections::HashSet::new();
+    for (time, line, cues) in &lines {
+        if timestamps.last() == Some(time) {
+            if !line.is_empty() && unique.insert(line.as_str()) {
+                let text = rows.last_mut()?;
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(line);
+                words.remove(&(rows.len() - 1));
+            }
+        } else {
+            unique.clear();
+            unique.insert(line.as_str());
+            if !cues.is_empty() {
+                words.insert(rows.len(), cues.clone());
+            }
+            timestamps.push(*time);
+            rows.push(line.clone());
+        }
+    }
+    for (&row, cues) in &mut words {
+        if let Some(next) = timestamps.get(row + 1) {
+            cues.retain(|(ms, _)| ms < next);
+        }
+    }
+    words.retain(|_, cues| !cues.is_empty());
     Some(Lines {
         source: Source::Local,
         rows,
         timestamps,
+        words,
     })
+}
+
+fn enhanced_words(text: &str, offset: i64) -> (String, Vec<(i64, usize)>) {
+    let mut output = String::new();
+    let mut cues = Vec::new();
+    let mut rest = text;
+    while let Some((prefix, candidate)) = rest.split_once('<') {
+        output.push_str(&clean(prefix));
+        if let Some(end) = candidate.find(['<', '>'])
+            && candidate.as_bytes()[end] == b'>'
+            && let Some(time) = timestamp(&candidate[..end])
+        {
+            cues.push((time.saturating_add(offset), output.len()));
+            rest = &candidate[end + 1..];
+        } else {
+            output.push('<');
+            rest = candidate;
+        }
+    }
+    output.push_str(&clean(rest));
+    if cues
+        .windows(2)
+        .any(|pair| pair[0].0 >= pair[1].0 || pair[0].1 >= pair[1].1)
+    {
+        cues.clear();
+    }
+    if !cues.iter().any(|(_, byte)| *byte < output.len()) {
+        cues.clear();
+    }
+    (output, cues)
 }
 
 fn timestamp(label: &str) -> Option<i64> {
@@ -952,6 +1099,96 @@ fn timestamp(label: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matches_only_the_verified_performance_version() {
+        let query = Query {
+            track_name: "Signal (Live at the theatre)".into(),
+            artist_name: "Singer".into(),
+            album_name: "Tour".into(),
+            duration: Some(120),
+        };
+        let mut reply = Reply {
+            instrumental: false,
+            plain_lyrics: Some("Words".into()),
+            synced_lyrics: None,
+            track_name: Some("Signal - Live at the theatre".into()),
+            artist_name: Some("Singer".into()),
+            album_name: Some("Tour".into()),
+            duration: Some(120.0),
+        };
+        assert!(rank(&query, &reply).is_some());
+        reply.track_name = Some("Signal (Live at the stadium)".into());
+        assert!(rank(&query, &reply).is_none());
+        reply.track_name = Some("Signal".into());
+        assert!(rank(&query, &reply).is_none());
+    }
+    #[test]
+    fn enhanced_lrc_uses_only_supplied_word_boundaries() {
+        let content = "[offset:100]\n[00:01.000]<00:01.200>明日 <00:01.500>sun<00:01.800>\n[00:02.000]Plain <tag>";
+        let lines = parse_lrc(content).unwrap();
+        assert_eq!(lines.rows, ["明日 sun", "Plain <tag>"]);
+        assert!(lines.word_at(0, 1_299_999).is_none());
+        assert_eq!(
+            &lines.rows[0][lines.word_at(0, 1_300_000).unwrap()],
+            "明日 "
+        );
+        assert_eq!(&lines.rows[0][lines.word_at(0, 1_650_000).unwrap()], "sun");
+        assert!(lines.word_at(0, 1_900_000).is_none());
+        assert!(lines.word_at(1, 2_100_000).is_none());
+        assert_eq!(lines.next_word(1_400_000), Some(1_600));
+    }
+    #[test]
+    fn exact_verse_deadlines_follow_playback_rate_seeks_and_user_offset() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut lyrics = Lyrics::new(folder.path().into(), folder.path(), Options::default());
+        let now = Instant::now();
+        let mut player = crate::player::Snapshot::preview(now);
+        player.playback = crate::player::Playback::Playing;
+        player.position_us = 1_899_500;
+        player.rate = 2.;
+        lyrics.status = Status::Ready(
+            parse_lrc("[00:01.000]Previous\n[00:02.000]Current\n[00:03.000]Next").unwrap(),
+        );
+
+        lyrics.offset(Some(100));
+        let at = now + Duration::from_micros(250);
+        assert_eq!(lyrics.next_update(Some(&player), now), Some(at));
+        assert_eq!(
+            lyrics.player_context(&player, at - Duration::from_micros(1))[1],
+            Some("Previous")
+        );
+        assert_eq!(
+            lyrics.player_context(&player, at),
+            [Some("Previous"), Some("Current"), Some("Next")]
+        );
+
+        player.playback = crate::player::Playback::Paused;
+        player.position_us = 800_000;
+        assert_eq!(lyrics.next_update(Some(&player), now), None);
+        assert_eq!(
+            lyrics.player_context(&player, now + Duration::from_secs(90)),
+            [None; 3]
+        );
+        lyrics.offset(None);
+        assert_eq!(lyrics.position(7), 7);
+    }
+
+    #[test]
+    fn preserves_distinct_verses_with_the_same_timestamp_and_round_trips_the_editor() {
+        let lines = parse_lrc(
+            "\u{feff}[00:01.200]第一行\n[00:01.200]Second\n[00:01.200]Second\n[00:02.000]Third",
+        )
+        .unwrap();
+        assert_eq!(lines.rows, ["第一行\nSecond", "Third"]);
+        let editor = Editor {
+            rows: vec![(Some(1200), lines.rows[0].clone())],
+            selected: 0,
+        };
+        assert_eq!(
+            parse_lrc(&editor.lrc().unwrap()).unwrap().rows,
+            [lines.rows[0].as_str()]
+        );
+    }
 
     #[test]
     fn sorts_repeated_tags_and_applies_offsets_and_seek() {

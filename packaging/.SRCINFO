@@ -1,6 +1,6 @@
 pkgbase = spotty-tui
 	pkgdesc = Native Spotify terminal companion using MPRIS and Ratatui
-	pkgver = 0.14.0
+	pkgver = 0.15.0
 	pkgrel = 1
 	url = https://github.com/wintercraxker/SpottyTUI
 	arch = x86_64

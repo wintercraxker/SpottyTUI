@@ -48,9 +48,13 @@ impl Store {
             Ok(config) => (config, None),
             Err(error) => {
                 tracing::warn!(%error, "Invalid configuration");
+                let mut defaults = Config::default();
+                defaults
+                    .history
+                    .set_tracking(crate::history::Tracking::Disabled);
                 (
-                    Config::default(),
-                    Some("Invalid configuration · using defaults".into()),
+                    defaults,
+                    Some("Invalid configuration · local tracking paused".into()),
                 )
             }
         };

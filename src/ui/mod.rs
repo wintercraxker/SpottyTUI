@@ -2,6 +2,7 @@ pub(crate) mod branding;
 pub(crate) mod chrome;
 pub mod feedback;
 pub mod help;
+pub mod icons;
 pub(crate) mod progress;
 mod shortcuts;
 
@@ -35,7 +36,7 @@ pub(crate) struct Content<'a> {
     pub state: &'a State,
     pub theme: Theme,
     pub now: Instant,
-    pub lyric: Option<&'a str>,
+    pub lyric: [Option<&'a str>; 3],
     pub explicit: bool,
 }
 
@@ -68,6 +69,7 @@ pub fn player(
                 .get(content.view)
                 .layout(&config.layout, content.view),
             view: content.view,
+            mini: config.general.mini_layout,
             borders: appearance.show_borders,
             heading: appearance.show_now_playing && snapshot.is_some(),
             artist: content.explicit || appearance.show_artist || snapshot.is_none(),
@@ -82,7 +84,7 @@ pub fn player(
             cover_right: config.views.get(content.view).cover_right.unwrap_or(false),
             cell_aspect,
             order: view.components.as_deref(),
-            show_lyrics: content.lyric.is_some(),
+            show_lyrics: content.lyric[1].is_some(),
         },
     );
     let hits = draw(frame, &geometry, content);
@@ -197,14 +199,35 @@ fn draw(frame: &mut Frame<'_>, layout: &Layout, content: &Content<'_>) -> Vec<(R
         text(frame, layout.volume, &label, style.fg(theme.status), center);
     }
     text(frame, layout.player, &snapshot.player, artist, center);
-    if let Some(line) = content.lyric {
-        text(
-            frame,
-            layout.lyric,
-            line,
-            style.fg(theme.artist).italic(),
-            center,
-        );
+    if !layout.lyric.is_empty() {
+        let (first, last) = match layout.lyric.height {
+            1 => (1, 2),
+            2 => (1, 3),
+            _ => (0, 3),
+        };
+        for (offset, line) in content.lyric[first..last].iter().enumerate() {
+            if let Some(line) = line {
+                let active = first + offset == 1;
+                let ink = if active {
+                    style.fg(theme.lyric_active).bold()
+                } else {
+                    style.fg(theme.lyric_inactive)
+                };
+                let line = line.lines().next().unwrap_or_default();
+                text(
+                    frame,
+                    Rect::new(
+                        layout.lyric.x,
+                        layout.lyric.y + offset as u16,
+                        layout.lyric.width,
+                        1,
+                    ),
+                    line,
+                    ink,
+                    center,
+                );
+            }
+        }
     }
     if layout.status.is_empty() {
         return hits;
@@ -328,7 +351,7 @@ pub(crate) fn text(frame: &mut Frame<'_>, area: Rect, value: &str, style: Style,
     }
 }
 
-fn ellipsize(value: &str, width: usize) -> Cow<'_, str> {
+pub(crate) fn ellipsize(value: &str, width: usize) -> Cow<'_, str> {
     if value.width() <= width {
         return Cow::Borrowed(value);
     }

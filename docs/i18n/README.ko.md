@@ -82,7 +82,7 @@ Spotty TUI를 사용하면 Linux 터미널에서 Spotify와 다른 **MPRIS** 호
 최신 릴리스에서 `install.sh`를 내려받아 내용을 확인한 뒤 다음 명령을 실행하세요.
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 설치 프로그램은 파일을 교체하기 전에 SHA-256 체크섬을 검증하며 기존 설정과 청취 기록을 유지합니다.
@@ -102,7 +102,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 릴리스 첨부 파일에서 Arch Linux 패키지를 다운로드하세요.
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Cargo로 설치
@@ -110,7 +110,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 태그가 지정된 릴리스에서 바로 설치하세요.
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### 소스에서 설치
