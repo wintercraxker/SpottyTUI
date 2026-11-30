@@ -82,7 +82,7 @@ Spotty TUI を使うと、Spotify やその他の **MPRIS** 対応プレイヤ�
 最新リリースの `install.sh` をダウンロードして内容を確認し、次を実行します。
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 インストーラーはファイルを置き換える前に SHA-256 チェックサムを検証し、既存の設定と試聴履歴を保持します。
@@ -102,7 +102,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 リリースの添付ファイルから Arch Linux パッケージをダウンロードします。
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Cargo でインストール
@@ -110,7 +110,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 タグ付きリリースから直接インストールします。
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### ソースからインストール

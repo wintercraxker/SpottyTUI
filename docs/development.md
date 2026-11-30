@@ -29,6 +29,9 @@ then publish the draft when it has been reviewed and approved. The [Arch recipe]
 local checkout. A distributable AUR recipe needs a tagged source URL and
 checksum.
 
+See [Music experience](music-experience.md) for playback timing, layouts,
+and the meaning of listening metrics.
+
 ### README translations
 
 Use the root [English README](../README.md) as the source of truth. Update it

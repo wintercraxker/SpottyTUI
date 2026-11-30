@@ -25,6 +25,7 @@ impl Launcher {
         colors: Theme,
         notice: Option<&str>,
         timer: Option<std::time::Duration>,
+        now: std::time::Instant,
     ) -> Rect {
         let screen = frame.area();
         if screen.is_empty() {
@@ -63,63 +64,76 @@ impl Launcher {
             return window;
         }
         if let Some(Editing::Palette(query)) = &self.editing {
-            let results =
-                super::commands::search(query, self.page, &self.command_themes, &self.recent);
-            let height = (results.len() as u16 + 8).clamp(9, 17);
-            let (window, body) =
-                chrome::dialog(frame, screen, 72, height, "Command palette", border, colors);
-            if body.height >= 2 {
-                chrome::input(
-                    frame,
-                    row(body, 1),
-                    query,
-                    "Search actions, screens or settings",
-                    colors,
-                );
+            return self.palette(frame, config, colors, query, now);
+        }
+        if self.editing.is_none()
+            && !config.startup.motion_reduced()
+            && let Some((query, start)) = &self.closing_palette
+            && now.saturating_duration_since(*start).as_millis() < 85
+        {
+            let phase = (now.saturating_duration_since(*start).as_secs_f32() / 0.085).clamp(0., 1.);
+            return self.palette(
+                frame,
+                config,
+                colors.interpolate(
+                    Theme {
+                        accent: colors.surface,
+                        title: colors.surface,
+                        artist: colors.surface,
+                        border: colors.surface,
+                        heading: colors.surface,
+                        ..colors
+                    },
+                    phase,
+                ),
+                query,
+                now,
+            );
+        }
+        if let Some(Editing::HistoryPeriod(choice)) = self.editing {
+            let remote = self.tool_tab == 6;
+            let labels: Vec<_> = if remote {
+                crate::music::lastfm::ChartPeriod::PERIODS
+                    .iter()
+                    .map(|(period, _, _)| period.label())
+                    .collect()
+            } else {
+                crate::history::Period::ALL
+                    .iter()
+                    .map(|period| period.label())
+                    .collect()
+            };
+            let mut dialog_theme = colors;
+            if !config.startup.motion_reduced()
+                && let Some(start) = self.period_opened_at
+            {
+                let phase = (now.saturating_duration_since(start).as_secs_f32() / 0.12).min(1.);
+                dialog_theme.border =
+                    crate::theme::blend_color(colors.surface, colors.border, phase);
             }
-            if body.height >= 7 {
-                let slots = usize::from(body.height - 6);
-                let start = self.palette_row.saturating_sub(slots.saturating_sub(1));
-                let mut prior = "";
-                for (i, entry) in results.iter().skip(start).take(slots).enumerate() {
-                    let group = if query.is_empty() && self.recent.contains(&entry.target) {
-                        "Recent"
-                    } else {
-                        entry.category
-                    };
-                    let category = if prior == group { "" } else { group };
-                    prior = group;
-                    let key = entry.key(&config.keybindings).unwrap_or_default();
-                    chrome::columns(
-                        frame,
-                        row(body, 3 + i as u16),
-                        category,
-                        &entry.title,
-                        &key,
-                        start + i == self.palette_row,
-                        colors,
-                    );
-                }
-                let detail = results
-                    .get(self.palette_row)
-                    .map_or("No matching commands", |entry| entry.detail);
-                ui::text(
-                    frame,
-                    row(body, body.height - 2),
-                    detail,
-                    Style::default().fg(colors.artist),
-                    false,
-                );
-            } else if body.height >= 4 {
-                let title = results
-                    .get(self.palette_row)
-                    .map_or("No matching commands", |entry| entry.title.as_str());
-                items(frame, row(body, 2), &[title], 0, true, colors);
-            }
+            let (window, body) = chrome::dialog(
+                frame,
+                screen,
+                50,
+                12,
+                if remote {
+                    "Last.fm period"
+                } else {
+                    "Local history period"
+                },
+                border,
+                dialog_theme,
+            );
+            let results = below(body, if body.height >= 10 { 2 } else { 1 });
+            let results = Rect {
+                height: results.height.saturating_sub(1),
+                ..results
+            };
+            items(frame, results, &labels, choice, true, colors);
             chrome::dialog_keys(
                 frame,
                 body,
-                &[("↑↓", "Browse"), ("Enter", "Run"), ("Esc", "Close")],
+                &[("↑↓", "Choose"), ("Enter", "Apply"), ("Esc", "Cancel")],
                 colors,
             );
             return window;
@@ -261,6 +275,13 @@ impl Launcher {
 
     fn context_hints<'a>(&self, config: &'a Config) -> Vec<(&'static str, &'a str, &'static str)> {
         use crate::{input::Action, player::Command};
+        if self.page == Page::History {
+            return self
+                .history_hints(config, true)
+                .into_iter()
+                .map(|(key, label)| ("History", key, label))
+                .collect();
+        }
         if self.page != Page::Player {
             return [
                 ("Navigation", navigation::primary(self.page)),
@@ -370,7 +391,7 @@ impl Launcher {
             ""
         };
         let area = match self.page {
-            Page::About => centered(area, 82, 17),
+            Page::About => centered(area, 94, 19),
             Page::Lyrics => centered(area, area.width, 30),
             Page::Settings => centered(area, area.width.min(110), 26),
             Page::Keys => centered(area, area.width.min(112), 31),
@@ -378,26 +399,32 @@ impl Launcher {
             Page::Visualizer => centered(area, 102, config.visualizer.height.saturating_add(8)),
             _ => area,
         };
-        let body = shell(frame, area, &format!("{title}{pending}"), self.page, colors);
-        if self.page == Page::About {
-            let info = below(body, u16::from(body.height >= 7));
-            branding::spotty(frame, row(info, 0), colors, None);
-            for (line, value) in [
-                (1, branding::TAGLINE),
-                (3, concat!("Version  ", env!("CARGO_PKG_VERSION"))),
-                (4, "Core       Rust  /  Ratatui"),
-                (5, "Playback   MPRIS on Linux"),
-                (6, "License    MIT"),
-                (8, "github.com/wintercraxker/SpottyTUI"),
-            ] {
-                ui::text(
-                    frame,
-                    row(info, line),
-                    value,
-                    Style::default().fg(colors.artist),
-                    false,
-                );
+        let mut body = shell(
+            frame,
+            area,
+            &format!("{title}{pending}"),
+            self.page,
+            (self.page == Page::History).then(|| self.history_hints(config, false)),
+            colors,
+        );
+        if self.page == Page::History && self.tool_tab != 6 && area.height >= 8 {
+            super::insights::tracking_status(
+                frame,
+                row(area, area.height - 2),
+                config,
+                preview,
+                data,
+                colors,
+            );
+        }
+        if self.page == Page::History {
+            // Keep the workspace within the selected margin while using the normal footer gap.
+            if area.height < 11 && area.height >= 8 {
+                body.height = body.height.saturating_sub(1);
             }
+        }
+        if self.page == Page::About {
+            self.about(frame, body, colors);
             return empty;
         }
         if matches!(
@@ -418,7 +445,33 @@ impl Launcher {
                     1 => history.tracks.len(),
                     2 => history.artists.len(),
                     3 => history.albums.len(),
+                    4 => history.calendar_days as usize,
                     5 => history.recent.len(),
+                    6 => {
+                        let section = match self.lastfm_tab {
+                            1..=3 => Some(self.lastfm_tab - 1),
+                            5 => Some(3),
+                            _ => None,
+                        };
+                        section
+                            .and_then(|section| {
+                                let status = data.lastfm.as_ref()?;
+                                let dashboard = status
+                                    .dashboard
+                                    .as_ref()
+                                    .filter(|chart| chart.period == self.lastfm_period)?;
+                                Some(
+                                    status
+                                        .chart_page
+                                        .as_ref()
+                                        .filter(|page| page.section == section)
+                                        .map_or(dashboard.lists[section].len(), |page| {
+                                            page.rows.len()
+                                        }),
+                                )
+                            })
+                            .unwrap_or(0)
+                    }
                     7 => history.favorites.len(),
                     8 => data.favorites.len(),
                     _ => 0,
@@ -584,7 +637,11 @@ impl Launcher {
                     ),
                     format!(
                         "Keep listening history {}",
-                        if config.history.enabled { "On" } else { "Off" }
+                        match config.history.tracking() {
+                            crate::history::Tracking::Automatic => "Automatic",
+                            crate::history::Tracking::Manual => "Manual",
+                            crate::history::Tracking::Disabled => "Disabled",
+                        }
                     ),
                 ];
                 let (side, main) = split(body, Page::Themes, false);
@@ -1175,7 +1232,14 @@ pub(super) fn below(area: Rect, rows: u16) -> Rect {
     Rect::new(area.x, area.y + rows, area.width, area.height - rows)
 }
 
-fn shell(frame: &mut Frame<'_>, area: Rect, title: &str, page: Page, colors: Theme) -> Rect {
+fn shell(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    title: &str,
+    page: Page,
+    history_hints: Option<Vec<chrome::Hint<'_>>>,
+    colors: Theme,
+) -> Rect {
     if area.is_empty() {
         return area;
     }
@@ -1187,7 +1251,9 @@ fn shell(frame: &mut Frame<'_>, area: Rect, title: &str, page: Page, colors: The
     let footer = u16::from(area.height >= 3);
     let breathing = u16::from(area.height >= 11);
     if footer != 0 {
-        let shortcuts = navigation::primary(page);
+        let shortcuts = history_hints
+            .as_deref()
+            .unwrap_or_else(|| navigation::primary(page));
         let escape = shortcuts
             .iter()
             .copied()
@@ -1198,8 +1264,21 @@ fn shell(frame: &mut Frame<'_>, area: Rect, title: &str, page: Page, colors: The
             row(area, area.height - 1),
             escape
                 .into_iter()
-                .chain(shortcuts.iter().copied().filter(|(key, _)| *key != "Esc"))
-                .chain([("F1", "Help")])
+                .chain(
+                    shortcuts
+                        .iter()
+                        .copied()
+                        .take(if page == Page::History { 3 } else { 0 }),
+                )
+                .chain((page == Page::History).then_some(("F1", "Help")))
+                .chain(
+                    shortcuts
+                        .iter()
+                        .copied()
+                        .skip(if page == Page::History { 3 } else { 0 })
+                        .filter(|(key, _)| *key != "Esc"),
+                )
+                .chain((page != Page::History).then_some(("F1", "Help")))
                 .map(|hint| ((), hint)),
             colors,
             false,

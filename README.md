@@ -85,7 +85,7 @@ package from [GitHub Releases](https://github.com/wintercraxker/SpottyTUI/releas
 Download and inspect `install.sh` from the latest release, then run:
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 The installer verifies SHA-256 checksums before replacing files and
@@ -106,7 +106,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 Download the Arch Linux package from the release assets:
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Install with Cargo
@@ -114,7 +114,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 Install directly from the tagged release:
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### Install from source

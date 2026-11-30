@@ -80,6 +80,15 @@ pub enum StyleMode {
     Compact,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MotionProfile {
+    Full,
+    #[default]
+    Balanced,
+    Minimal,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Options {
@@ -87,6 +96,7 @@ pub struct Options {
     pub mascot: Mascot,
     pub animate: bool,
     pub reduced_motion: bool,
+    pub motion_profile: MotionProfile,
     pub quick: bool,
     pub style: StyleMode,
     pub minimum_ms: u16,
@@ -99,9 +109,23 @@ impl Default for Options {
             mascot: Mascot::Auto,
             animate: true,
             reduced_motion: false,
+            motion_profile: MotionProfile::Balanced,
             quick: false,
             style: StyleMode::Portrait,
             minimum_ms: 3000,
+        }
+    }
+}
+
+impl Options {
+    pub fn motion_reduced(self) -> bool {
+        self.reduced_motion || self.motion_profile == MotionProfile::Minimal
+    }
+
+    pub fn frame_interval(self) -> Duration {
+        match self.motion_profile {
+            MotionProfile::Full => Duration::from_millis(16),
+            MotionProfile::Balanced | MotionProfile::Minimal => Duration::from_millis(33),
         }
     }
 }
@@ -225,7 +249,7 @@ impl Startup {
     }
 
     fn animating(&self) -> bool {
-        self.options.animate && !self.options.reduced_motion
+        self.options.animate && !self.options.motion_reduced()
     }
 
     fn mark_presented(&mut self, now: Instant) {

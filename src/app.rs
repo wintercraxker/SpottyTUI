@@ -41,11 +41,13 @@ enum Work {
     Diagnostics(u64, Vec<Check>),
     Theme(Result<FileResult>),
     Update(Result<update::Status>, bool),
+    Browser(bool),
 }
 
 enum SaveMode {
     Page(Page),
     LastFmAuthorization,
+    Preference(bool),
 }
 
 type SharedStore = Arc<Mutex<Store>>;
@@ -101,9 +103,6 @@ pub async fn run(
     };
     let mut transition = Transition::new(themes.theme(current_palette));
     let mut theme_changed = false;
-    let mut fading = false;
-    let mut frame_tick = interval(Duration::from_millis(33));
-    frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut lyrics = Lyrics::new(paths.cache.clone(), &paths.state, config.lyrics);
     let (palette_writes, mut palettes) = mpsc::unbounded_channel();
     let cache = paths.cache.clone();
@@ -121,6 +120,7 @@ pub async fn run(
     listen_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut view = args
         .view
+        .or(args.mini.then_some(View::Mini))
         .or_else(|| {
             config
                 .general
@@ -130,13 +130,16 @@ pub async fn run(
         })
         .unwrap_or(config.general.default_view);
     let mut state = State::Loading;
-    let direct =
-        args.player || args.view.is_some() || args.command.is_some() || override_theme.is_some();
+    let direct = args.player
+        || args.mini
+        || args.view.is_some()
+        || args.command.is_some()
+        || override_theme.is_some();
     let mut startup =
         crate::startup::Startup::new(config.startup, session.graphics.protocol(), direct);
     let mut revision = store.revision;
     let mut launcher =
-        Launcher::new(args.player || args.view.is_some() || override_theme.is_some());
+        Launcher::new(args.player || args.mini || args.view.is_some() || override_theme.is_some());
     launcher.first_run = !store.has_file() && !config.general.setup_completed;
     if let Some(page) = match args.command {
         Some(Cli::Themes) => Some(Page::Themes),
@@ -168,6 +171,10 @@ pub async fn run(
     let mut dirty = true;
     let mut sleep_timer: Option<(Instant, String)> = None;
     let mut favorites = Vec::new();
+    let mut manual_history = false;
+    let mut history_disclosure = config.history.uses_default();
+    let mut remote_history_was_visible = false;
+    let mut local_history_was_visible = false;
     let mut resized = false;
     let mut cell_aspect = Session::cell_aspect();
     let mut viewport = session.screen.size()?;
@@ -177,7 +184,11 @@ pub async fn run(
         if worker.states.has_changed()? {
             state = worker.states.borrow_and_update().clone();
             let now = Instant::now();
-            history.sample(config.history.enabled, state.snapshot(), now);
+            history.sample(
+                config.history.recording(manual_history),
+                state.snapshot(),
+                now,
+            );
             lastfm.sample(state.snapshot(), now);
             discord.sample(state.snapshot(), now);
             dirty = true;
@@ -188,8 +199,17 @@ pub async fn run(
             }
             dirty = true;
         }
+        let remote_history = launcher.page == Page::History && launcher.tool_tab == 6;
+        if remote_history_was_visible && !remote_history {
+            lastfm.charts(None, false);
+        }
+        remote_history_was_visible = remote_history;
+        let local_history = launcher.page == Page::History && !remote_history;
+        if local_history != local_history_was_visible {
+            history.set_visible(local_history);
+            local_history_was_visible = local_history;
+        }
         if tools.page != Some(launcher.page) {
-            history.set_visible(launcher.page == Page::History);
             if launcher.page == Page::History {
                 match crate::track_state::Collection::load(&paths.state) {
                     Ok(collection) => favorites = collection.favorites(),
@@ -248,11 +268,13 @@ pub async fn run(
                 previous_track = Some((player.player.clone(), player.track.clone()));
             }
         }
+        launcher.command_context(&config, snapshot);
         let inline_lyrics = launcher.page == Page::Player
-            && config
-                .views
-                .get(view)
-                .component(crate::config::Component::Lyrics, false);
+            && config.views.get(view).component(
+                crate::config::Component::Lyrics,
+                view == View::Mini
+                    && config.general.mini_layout == crate::layout::MiniLayout::Lyrics,
+            );
         let wants_lyrics = launcher.page == Page::Lyrics || inline_lyrics;
         if wants_lyrics {
             lyrics.select(snapshot.map(|player| &player.track));
@@ -297,7 +319,7 @@ pub async fn run(
                 transition.select(
                     themes.theme(current_palette),
                     now,
-                    if config.startup.reduced_motion {
+                    if config.startup.motion_reduced() {
                         0
                     } else {
                         config.dynamic_theme.transition_ms
@@ -306,17 +328,16 @@ pub async fn run(
                 theme_changed = false;
             }
             let colors = transition.color(now);
-            fading = transition.active(now);
             let active_theme = override_theme
                 .as_deref()
                 .unwrap_or_else(|| Selection::name(&config.appearance));
             let feed = audio.frames.borrow();
             let player_lyric = if inline_lyrics {
                 snapshot
-                    .and_then(|snapshot| lyrics.player_line(snapshot, now))
-                    .map(str::to_owned)
+                    .map_or([None; 3], |snapshot| lyrics.player_context(snapshot, now))
+                    .map(|line| line.map(str::to_owned))
             } else {
-                None
+                [None, None, None]
             };
             let preview = Preview {
                 state: &state,
@@ -326,13 +347,15 @@ pub async fn run(
                 now,
                 active_theme,
                 audio: &feed,
-                lyric: player_lyric.as_deref(),
+                lyric: std::array::from_fn(|i| player_lyric[i].as_deref()),
             };
             let mut placement = Default::default();
             let report = history.report.borrow();
             let mut tool_view = ToolView {
                 tools: &tools,
                 history: &report,
+                recording: config.history.recording(manual_history),
+                history_writer: history.writer_active(),
                 favorites: &favorites,
                 audio: &feed,
                 lyrics: &mut lyrics,
@@ -379,7 +402,7 @@ pub async fn run(
                             status_area,
                             colors,
                             now,
-                            config.startup.reduced_motion,
+                            config.startup.motion_reduced(),
                         );
                     } else if launcher.page == Page::History
                         && let Some(message) = &report.notice
@@ -391,6 +414,10 @@ pub async fn run(
                             now,
                             true,
                         );
+                    } else if history_disclosure {
+                        crate::ui::text(frame, status_area,
+                            "Tracking is on · F3: Tracking disabled · Playback metadata stays on this device",
+                            ratatui::style::Style::default().fg(colors.artist), false);
                     } else if launcher.page == Page::Home
                         && let Some(message) = &available_update
                     {
@@ -406,7 +433,7 @@ pub async fn run(
                 let overlay = if startup.active() {
                     Rect::default()
                 } else {
-                    launcher.overlay(frame, &config, colors, message, timer)
+                    launcher.overlay(frame, &config, colors, message, timer, now)
                 };
                 if overlay.intersects(placement.area) {
                     placement.image = None;
@@ -444,7 +471,8 @@ pub async fn run(
                 )
             });
         let title_at =
-            if !startup.active() && launcher.page == Page::Home && !config.startup.reduced_motion {
+            if !startup.active() && launcher.page == Page::Home && !config.startup.motion_reduced()
+            {
                 launcher
                     .title_started
                     .and_then(|start| crate::ui::branding::title_deadline(start, Instant::now()))
@@ -452,7 +480,7 @@ pub async fn run(
                 None
             };
         let selection_at =
-            (!startup.active() && launcher.page == Page::Home && !config.startup.reduced_motion)
+            (!startup.active() && launcher.page == Page::Home && !config.startup.motion_reduced())
                 .then(|| launcher.selection_deadline(Instant::now()))
                 .flatten();
         let startup_at = startup.deadline(&state, Instant::now());
@@ -461,14 +489,17 @@ pub async fn run(
         let now = Instant::now();
         let notice_at = notice
             .as_ref()
-            .and_then(|message| message.deadline(now, config.startup.reduced_motion));
+            .and_then(|message| message.deadline(now, config.startup.motion_reduced()));
         let discord_feedback_at = discord_test
             .as_ref()
-            .and_then(|message| message.deadline(now, config.startup.reduced_motion));
+            .and_then(|message| message.deadline(now, config.startup.motion_reduced()));
         let lastfm_feedback_at = lastfm_feedback
             .as_ref()
             .filter(|_| lastfm_settings)
-            .and_then(|message| message.deadline(now, config.startup.reduced_motion));
+            .and_then(|message| message.deadline(now, config.startup.motion_reduced()));
+        let fade_at = transition.deadline(now, config.startup.frame_interval());
+        let palette_at = launcher.palette_deadline(now, config.startup);
+        let history_at = launcher.history_deadline(now, config.startup);
         let mut update = None;
         let mut authorize_after_save = false;
         dirty = true;
@@ -501,11 +532,35 @@ pub async fn run(
                     let effect = launcher.handle(&event, &config, revision, &paths.themes);
                     if launcher.page != previous_page { notice = None; }
                     if previous_page == Page::Home && launcher.page == Page::Home
-                        && old_selection != launcher.home_selection() && !config.startup.reduced_motion {
+                        && old_selection != launcher.home_selection() && !config.startup.motion_reduced() {
                         launcher.selection_started = Some(Instant::now());
                     }
                     match effect {
                         Effect::Exit => break,
+                        Effect::OpenUrl(url) => {
+                            let work = work.clone();
+                            tokio::spawn(async move {
+                                let _ = work.send(Work::Browser(crate::music::lastfm::open_project_link(url).await));
+                            });
+                        }
+                        Effect::PinCommand(id) if !save_pending => {
+                            let mut next = config.clone();
+                            let pins = &mut next.general.pinned_commands;
+                            if let Some(index) = pins.iter().position(|value| *value == id) {
+                                pins.remove(index);
+                            } else {
+                                pins.insert(0, id);
+                                pins.truncate(12);
+                            }
+                            queue_save(&store, &work, next, revision, SaveMode::Preference(true));
+                            save_pending = true;
+                        }
+                        Effect::SetHistoryMode(mode) if !save_pending => {
+                            let mut next = config.clone();
+                            next.history.set_tracking(mode);
+                            queue_save(&store, &work, next, revision, SaveMode::Preference(false));
+                            save_pending = true;
+                        }
                         Effect::OpenPage(page) => launcher.open(page, &config, revision, &paths.themes),
                         Effect::OpenSetting(category, row) => {
                             launcher.open(Page::Settings, &config, revision, &paths.themes);
@@ -548,10 +603,16 @@ pub async fn run(
                         Effect::FollowLyrics => lyrics.follow(),
                         Effect::ViewLyrics => lyrics.rotate_view(),
                         Effect::AlignLyrics => lyrics.left_aligned = !lyrics.left_aligned,
-                        Effect::SaveLyricSettings => notice = Some(match lyrics.save_settings() {
-                            Ok(()) => Notice::new(Kind::Success, "Song lyric settings saved"),
-                            Err(error) => Notice::new(Kind::Error, error.to_string()),
-                        }),
+                        Effect::SaveLyricSettings => {
+                            if launcher.page != Page::Lyrics {
+                                launcher.open(Page::Lyrics, &config, revision, &paths.themes);
+                                lyrics.select(state.snapshot().map(|player| &player.track));
+                            }
+                            notice = Some(match lyrics.save_settings() {
+                                Ok(()) => Notice::new(Kind::Success, "Song lyric settings saved"),
+                                Err(error) => Notice::new(Kind::Error, error.to_string()),
+                            });
+                        }
                         Effect::ToggleLyricsEditor => {
                             if let Err(error) = lyrics.toggle_editor() { notice = Some(Notice::new(Kind::Error, error.to_string())); }
                         }
@@ -563,7 +624,14 @@ pub async fn run(
                             Ok(()) => Notice::new(Kind::Success, "LRC exported"),
                             Err(error) => Notice::new(Kind::Error, error.to_string()),
                         }),
-                        Effect::OffsetLyrics(delta) => lyrics.offset(delta),
+                        Effect::OffsetLyrics(delta) => {
+                            if launcher.page != Page::Lyrics {
+                                launcher.open(Page::Lyrics, &config, revision, &paths.themes);
+                                lyrics.select(state.snapshot().map(|player| &player.track));
+                            }
+                            lyrics.offset(delta);
+                            notice = Some(Notice::new(Kind::Information, lyrics.offset_label()));
+                        }
                         Effect::ImportLyrics(path) => lyrics.import(path),
                         Effect::SearchLyrics(query) => lyrics.search(query),
                         Effect::PickLyrics(index) => lyrics.pick(index),
@@ -664,7 +732,23 @@ pub async fn run(
                             }
                         }
                         Effect::RefreshTools => request_tools(&mut tools, launcher.page, &config, &config_path, &paths, &work),
-                        Effect::FetchLastFm => lastfm.charts(),
+                        Effect::FetchLastFm(refresh) => {
+                            lastfm.charts(Some(launcher.lastfm_period), refresh);
+                            if launcher.lastfm_tab == 4 { lastfm.weekly(launcher.lastfm_period); }
+                        }
+                        Effect::LastFmWeekly => lastfm.weekly(launcher.lastfm_period),
+                        Effect::LastFmPage(step) => {
+                            let section = match launcher.lastfm_tab { 1..=3 => Some(launcher.lastfm_tab - 1), 5 => Some(3), _ => None };
+                            if let Some(section) = section && let Some(status) = lastfm.status()
+                                && let Some(dashboard) = status.dashboard.filter(|chart| chart.period == launcher.lastfm_period)
+                            {
+                                let current = status.chart_page.filter(|page| page.section == section);
+                                let max = current.as_ref().map(|page| page.total).or(dashboard.total_pages[section]).unwrap_or(1);
+                                let page = current.map_or(1, |page| page.page);
+                                let requested = page.saturating_add_signed(i32::from(step));
+                                if (1..=max).contains(&requested) { lastfm.chart_page(launcher.lastfm_period, section, requested); }
+                            }
+                        }
                         Effect::ClearHistory => { notice = None; history.clear(); }
                         Effect::ExportHistory => {
                             notice = None;
@@ -672,17 +756,30 @@ pub async fn run(
                             history.export(paths.state.join(format!("history-export-{stamp}.jsonl")));
                         }
                         Effect::ToggleHistory if !save_pending => {
-                            let mut next = config.clone();
-                            next.history.enabled = !next.history.enabled;
-                            queue_save(&store, &work, next, revision, SaveMode::Page(Page::History));
-                            save_pending = true;
+                            use crate::history::Tracking;
+                            match config.history.tracking() {
+                                Tracking::Manual => {
+                                    manual_history = !manual_history;
+                                    history.sample(manual_history, state.snapshot(), Instant::now());
+                                }
+                                Tracking::Disabled | Tracking::Automatic => {
+                                    let mut next = config.clone();
+                                    next.history.set_tracking(if config.history.tracking() == Tracking::Disabled {
+                                        Tracking::Automatic
+                                    } else {
+                                        Tracking::Disabled
+                                    });
+                                    queue_save(&store, &work, next, revision, SaveMode::Page(Page::History));
+                                    save_pending = true;
+                                }
+                            }
                         }
                         Effect::ThemeFile(action) if !theme_file_pending => {
                             theme_file_pending = true;
                             queue_theme(&work, paths.themes.clone(), action);
                         }
                         Effect::ThemeFile(_) => notice = Some(toast("Theme file operation in progress")),
-                        Effect::Start | Effect::None | Effect::ToggleHistory => {}
+                        Effect::Start | Effect::None | Effect::ToggleHistory | Effect::PinCommand(_) | Effect::SetHistoryMode(_) => {}
                     }
                 } else if matches!(event, Event::Key(key) if key.code == crossterm::event::KeyCode::F(3) && key.kind == crossterm::event::KeyEventKind::Press) {
                     launcher.open_palette(&paths.themes);
@@ -721,7 +818,7 @@ pub async fn run(
                 result.context("MPRIS worker stopped")?;
                 state = worker.states.borrow_and_update().clone();
                 let now = Instant::now();
-                history.sample(config.history.enabled, state.snapshot(), now);
+                history.sample(config.history.recording(manual_history), state.snapshot(), now);
                 lastfm.sample(state.snapshot(), now);
                 discord.sample(state.snapshot(), now);
             }
@@ -774,6 +871,7 @@ pub async fn run(
                     save_pending = false;
                     match result {
                         Ok(next) if latest >= revision => {
+                            let previous = revision;
                             revision = latest;
                             match mode {
                                 SaveMode::Page(page) => {
@@ -781,6 +879,17 @@ pub async fn run(
                                     if page == Page::Layout || page == Page::Setup { view = next.general.default_view; }
                                     if launcher.page == page && page != Page::History { launcher.close(); }
                                     notice = Some(Notice::new(Kind::Success, "Configuration saved"));
+                                }
+                                SaveMode::Preference(pins) => {
+                                    if let Some(draft) = &mut launcher.draft && draft.revision == previous {
+                                        if pins {
+                                            draft.config.general.pinned_commands.clone_from(&next.general.pinned_commands);
+                                        } else {
+                                            draft.config.history = next.history.clone();
+                                        }
+                                        draft.revision = latest;
+                                    }
+                                    notice = Some(Notice::new(Kind::Success, "Preference saved"));
                                 }
                                 SaveMode::LastFmAuthorization => {
                                     launcher.lastfm_preferences_saved(&next, latest);
@@ -792,6 +901,11 @@ pub async fn run(
                         }
                         Ok(_) => {}
                         Err(error) => notice = Some(Notice::new(Kind::Error, error.to_string())),
+                    }
+                }
+                Work::Browser(opened) => {
+                    if !opened {
+                        notice = Some(Notice::new(Kind::Warning, "Could not open the project link in a browser"));
                     }
                 }
                 Work::Players(generation, result) if generation == tools.generation && tools.page == Some(Page::Players) => {
@@ -835,15 +949,20 @@ pub async fn run(
                 }
                 _ => dirty = false,
             },
-            _ = listen_tick.tick(), if config.history.enabled || (lastfm.tracking() && live) => {
+            _ = listen_tick.tick(), if (config.history.recording(manual_history)
+                && state.snapshot().is_some_and(|snapshot| snapshot.playback == Playback::Playing))
+                || (lastfm.tracking() && live) => {
                 let now = Instant::now();
-                history.sample(config.history.enabled, state.snapshot(), now);
+                history.sample(config.history.recording(manual_history), state.snapshot(), now);
                 lastfm.sample(state.snapshot(), now);
                 dirty = false;
             }
             (message, reload) = enrollment.changed() => {
                 if reload {
                     lastfm.reload_account();
+                    if remote_history {
+                        lastfm.charts(Some(launcher.lastfm_period), false);
+                    }
                     lastfm.sample(state.snapshot(), Instant::now());
                 }
                 dirty = launcher.settings_is_lastfm() || !message.is_empty();
@@ -858,6 +977,7 @@ pub async fn run(
                 }
             }
             _ = lastfm.changed(), if config.lastfm.enabled => {
+                if remote_history && launcher.lastfm_tab == 4 { launcher.history_motion(); }
                 lastfm.sample(state.snapshot(), Instant::now());
                 dirty = matches!(launcher.page, Page::History | Page::Diagnostics | Page::Settings);
             }
@@ -868,7 +988,15 @@ pub async fn run(
                 }
                 dirty = matches!(launcher.page, Page::Diagnostics | Page::Settings) || notice.is_some();
             }
-            _ = history.report.changed() => { dirty = launcher.page == Page::History; }
+            result = history.writer.changed() => {
+                result.context("History worker stopped")?;
+                history.sample(config.history.recording(manual_history), state.snapshot(), Instant::now());
+                dirty = launcher.page == Page::History;
+            }
+            _ = history.report.changed() => {
+                if local_history && launcher.tool_tab == 4 { launcher.history_motion(); }
+                dirty = local_history;
+            }
             _ = audio.changed(), if capture => {}
             _ = artwork.received() => {}
             _ = wait(startup_at) => {},
@@ -883,7 +1011,9 @@ pub async fn run(
             _ = wait(discord_feedback_at) => {},
             _ = lyrics.received() => {}
             _ = wait(lyric_deadline) => lyrics.tick(Instant::now()),
-            _ = frame_tick.tick(), if fading => {}
+            _ = wait(fade_at) => {}
+            _ = wait(palette_at) => {}
+            _ = wait(history_at) => {}
             _ = wait(retry_at) => artwork.retry(),
             _ = wait(notice_at) => {
                 if notice.as_ref().is_some_and(|message| !message.visible(Instant::now())) {
@@ -916,8 +1046,13 @@ pub async fn run(
                 artwork = artwork_worker(&next, &paths);
                 resized = true;
             }
-            if !next.history.enabled {
-                history.sample(false, None, Instant::now());
+            if next.history.tracking() != config.history.tracking() {
+                manual_history = false;
+                history.sample(
+                    next.history.recording(false),
+                    state.snapshot(),
+                    Instant::now(),
+                );
             }
             worker.configure(
                 Policy::new(&next.general, remembered.clone()).with_choice(chosen_player.clone()),
@@ -932,7 +1067,12 @@ pub async fn run(
                 lastfm_feedback = None;
                 lastfm_settings = false;
             }
-            lastfm.configure(next.lastfm);
+            if next.lastfm != config.lastfm {
+                lastfm.configure(next.lastfm);
+                if remote_history {
+                    lastfm.charts(Some(launcher.lastfm_period), false);
+                }
+            }
             if next.discord != config.discord {
                 discord_test = None;
             }
@@ -952,6 +1092,7 @@ pub async fn run(
             if let Some(message) = themes.warning {
                 notice = Some(toast(message));
             }
+            history_disclosure &= next.history.uses_default();
             config = next;
             dirty = true;
         }
@@ -964,7 +1105,11 @@ pub async fn run(
             dirty = true;
         }
     }
-    history.sample(config.history.enabled, state.snapshot(), Instant::now());
+    history.sample(
+        config.history.recording(manual_history),
+        state.snapshot(),
+        Instant::now(),
+    );
     history.flush();
     discord.finish().await;
     drop(palette_writes);

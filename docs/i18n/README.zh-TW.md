@@ -82,7 +82,7 @@ Spotty TUI 讓你在 Linux 終端機使用 Spotify 和其他支援 **MPRIS** 的
 下載並檢查最新發行版本中的 `install.sh`，接著執行：
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 安裝程式會在取代檔案前驗證 SHA-256 校驗值，並保留現有設定及收聽記錄。
@@ -102,7 +102,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 從發行版本的附件下載 Arch Linux 套件：
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### 使用 Cargo 安裝
@@ -110,7 +110,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 直接從帶有標籤的發行版本安裝：
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### 從原始碼安裝

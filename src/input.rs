@@ -23,6 +23,42 @@ pub enum Action {
     Quit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    LastFm,
+    Local,
+    Period,
+    NextSection,
+    PreviousSection,
+    TrackingMode,
+    ToggleTracking,
+    Export,
+    Delete,
+    PreviousPage,
+    NextPage,
+    RefreshActivity,
+    LastFmSettings,
+}
+
+impl HistoryAction {
+    const DEFAULTS: [(Self, &'static str); 13] = [
+        (Self::LastFm, "f"),
+        (Self::Local, "l"),
+        (Self::Period, "w"),
+        (Self::NextSection, "tab"),
+        (Self::PreviousSection, "shift+tab"),
+        (Self::TrackingMode, "m"),
+        (Self::ToggleTracking, "t"),
+        (Self::Export, "e"),
+        (Self::Delete, "d"),
+        (Self::PreviousPage, "["),
+        (Self::NextPage, "]"),
+        (Self::RefreshActivity, "r"),
+        (Self::LastFmSettings, "s"),
+    ];
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Key(KeyCode, KeyModifiers);
 
@@ -32,6 +68,7 @@ pub struct Bindings {
     by_key: HashMap<Key, Action>,
     labels: Vec<(Action, Vec<String>)>,
     raw: RawBindings,
+    history: Vec<(Key, HistoryAction, String)>,
 }
 
 macro_rules! bindings {
@@ -51,11 +88,13 @@ macro_rules! bindings {
             shuffle: Option<Vec<String>>,
             repeat: Option<Vec<String>>,
             mute: Option<Vec<String>>,
+            #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+            history: std::collections::BTreeMap<HistoryAction, String>,
         }
 
         impl Default for RawBindings {
             fn default() -> Self {
-                Self { $( $name: vec![$($key.into()),+], )+ zen: None, spectrum: None, compact_bar: None, lyrics: None, menu: None, themes: None, settings: None, players: None, shuffle: None, repeat: None, mute: None }
+                Self { $( $name: vec![$($key.into()),+], )+ zen: None, spectrum: None, compact_bar: None, lyrics: None, menu: None, themes: None, settings: None, players: None, shuffle: None, repeat: None, mute: None, history: Default::default() }
             }
         }
 
@@ -109,7 +148,19 @@ macro_rules! bindings {
                         }
                     }
                 }
-                Ok(Self { by_key, labels, raw })
+                let mut history = Vec::with_capacity(HistoryAction::DEFAULTS.len());
+                for (action, default) in HistoryAction::DEFAULTS {
+                    let value = raw.history.get(&action).map_or(default, String::as_str);
+                    let (key, label) = parse(value).map_err(|error| format!("history {action:?}: {error}"))?;
+                    if matches!(key.0, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Enter)
+                        || key == Key(KeyCode::Char('c'), KeyModifiers::CONTROL)
+                        || history.iter().any(|(other, _, _)| *other == key)
+                    {
+                        return Err(format!("Reserved or duplicate history shortcut {value:?}"));
+                    }
+                    history.push((key, action, label));
+                }
+                Ok(Self { by_key, labels, raw, history })
             }
         }
 
@@ -201,6 +252,37 @@ impl Bindings {
         *target = defaults.keys(action).to_vec();
         *self = raw.try_into()?;
         Ok(())
+    }
+
+    pub fn history_key(&self, action: HistoryAction) -> &str {
+        self.history
+            .iter()
+            .find(|(_, candidate, _)| *candidate == action)
+            .map_or("", |(_, _, label)| label)
+    }
+
+    pub fn history_action(&self, mut event: KeyEvent) -> Option<HistoryAction> {
+        if event.code == KeyCode::BackTab
+            || (event.code == KeyCode::Tab && event.modifiers == KeyModifiers::SHIFT)
+        {
+            event.code = KeyCode::BackTab;
+            event.modifiers.insert(KeyModifiers::SHIFT);
+        }
+        let token = key_token(event)?;
+        let (key, _) = parse(&token).ok()?;
+        let match_key = |wanted| {
+            self.history
+                .iter()
+                .find(|(defined, _, _)| *defined == wanted)
+                .map(|(_, action, _)| *action)
+        };
+        match_key(key).or_else(|| {
+            if matches!(key.0, KeyCode::Char(_)) && key.1 == KeyModifiers::SHIFT {
+                match_key(Key(key.0, KeyModifiers::NONE))
+            } else {
+                None
+            }
+        })
     }
 
     pub fn assigned(&self, key: KeyEvent) -> Option<Action> {
@@ -409,6 +491,28 @@ mod tests {
             ),
             Some(Action::Player(Command::SeekForward))
         );
+    }
+
+    #[test]
+    fn history_shortcuts_and_icon_preferences_round_trip_without_rebinding_playback() {
+        let config = crate::config::Config::parse(
+            "[appearance]\nicon_set = 'ascii'\n[keybindings.history]\nlast_fm = 'alt+f'",
+        )
+        .unwrap();
+        let serialized = toml::to_string_pretty(&config).unwrap();
+        let config = crate::config::Config::parse(&serialized).unwrap();
+        assert_eq!(config.appearance.icon_set, crate::ui::icons::IconSet::Ascii);
+        assert_eq!(
+            config.keybindings.history_key(HistoryAction::LastFm),
+            "Alt+F"
+        );
+        assert_eq!(
+            config
+                .keybindings
+                .history_action(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT)),
+            Some(HistoryAction::LastFm)
+        );
+        assert!(toml::from_str::<Bindings>("[history]\nlast_fm = 'w'").is_err());
     }
 
     #[test]

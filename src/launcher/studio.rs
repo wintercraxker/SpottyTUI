@@ -255,7 +255,12 @@ impl Launcher {
             .studio
             .names
             .iter()
-            .filter_map(|id| custom::display_name(directory, id).map(|name| (id.clone(), name)))
+            .filter_map(|id| {
+                let name = theme::presets::collection_label(id)
+                    .map(str::to_owned)
+                    .or_else(|| custom::display_name(directory, id));
+                name.map(|name| (id.clone(), name))
+            })
             .collect();
         self.studio.external = self
             .studio
@@ -285,8 +290,16 @@ impl Launcher {
                         custom::writable_name(name).is_ok() && !self.studio.external.contains(name)
                     }
                     "@built-in" => theme::presets::NAMES.contains(&name.as_str()),
+                    "@collection" => theme::presets::collection_label(name).is_some(),
                     "@dynamic" => name.as_str() == "album",
-                    _ => name.to_lowercase().replace('-', " ").contains(&query),
+                    _ => {
+                        name.to_lowercase().replace('-', " ").contains(&query)
+                            || self
+                                .studio
+                                .display_names
+                                .get(*name)
+                                .is_some_and(|label| label.to_lowercase().contains(&query))
+                    }
                 };
                 scope && (!self.studio.favorites_only || favorite)
             })
@@ -650,7 +663,15 @@ impl Launcher {
                     }
                     2 => draft.config.general.mouse = !draft.config.general.mouse,
                     3 => draft.config.general.remember_view = !draft.config.general.remember_view,
-                    4 => draft.config.history.enabled = !draft.config.history.enabled,
+                    4 => {
+                        use crate::history::Tracking;
+                        let mode = if draft.config.history.tracking() == Tracking::Automatic {
+                            Tracking::Disabled
+                        } else {
+                            Tracking::Automatic
+                        };
+                        draft.config.history.set_tracking(mode);
+                    }
                     _ => {}
                 }
                 self.dirty = true;

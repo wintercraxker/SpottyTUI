@@ -1,5 +1,6 @@
 [general]
 default_view = "classic"
+mini_layout = "auto" # auto, horizontal, compact, lyrics
 preferred_player = "spotify"
 player_selection = "automatic" # automatic, manual
 remember_player = true
@@ -126,15 +127,26 @@ sensitivity = 100
 smoothing = 35
 # color = "#CBA6F7"
 
-# History records only while explicitly enabled.
+# Local history records playback metadata and observed time on this device.
+# Optional overrides scoped to Listening History.
+# [keybindings.history]
+# last_fm = "f"
+# local = "l"
+# period = "w"
+# next_section = "tab"
+# previous_section = "shift+tab"
+# tracking_mode = "m"
+# toggle_tracking = "t"
+
 [history]
-enabled = false
+mode = "automatic" # automatic, manual, disabled
 
 [startup]
 minimum_ms = 3000 # 0–5000; Esc skips the presentation
 enabled = true
 mascot = "auto" # auto, png, braille, ascii, minimal
 animate = true
+motion_profile = "balanced" # full, balanced, minimal
 reduced_motion = false
 quick = false
 style = "portrait" # portrait, compact
@@ -144,7 +156,7 @@ track_changes = false
 
 # Explicitly imported local LRC files are kept in XDG_STATE_HOME.
 [lyrics]
-view = "auto" # auto, full, focus, karaoke
+view = "auto" # auto, full, focus, karaoke, compact
 left_aligned = false
 timestamps = false
 center_percent = 50

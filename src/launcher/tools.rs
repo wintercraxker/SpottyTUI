@@ -28,6 +28,8 @@ pub struct Tools {
 pub struct ToolView<'a> {
     pub tools: &'a Tools,
     pub history: &'a Report,
+    pub recording: bool,
+    pub history_writer: bool,
     pub favorites: &'a [String],
     pub lyrics: &'a mut crate::lyrics::Lyrics,
     pub lastfm: Option<crate::music::lastfm::Status>,
@@ -47,6 +49,11 @@ impl Launcher {
         data: &mut ToolView<'_>,
     ) {
         let (area, alongside_player) = layout;
+        let color = if self.page == Page::History {
+            self.history_ink(color, preview.now, cfg.startup)
+        } else {
+            color
+        };
         let subdued = Style::default().fg(color.artist);
         let strong = Style::default().fg(color.accent).bold();
         match self.page {
@@ -310,7 +317,7 @@ impl Launcher {
                 if self.lyric_options && !editing && body.height >= 4 {
                     let options = match &data.lyrics.status {
                         Status::Ready(lines) => format!(
-                            "{} · {} · {:+} ms · {}",
+                            "{} · {} · {} · {}",
                             if data.lyrics.manual.is_some() {
                                 "Manual scroll"
                             } else {
@@ -321,10 +328,10 @@ impl Launcher {
                             } else {
                                 "Plain lyrics"
                             },
-                            data.lyrics.offset_ms,
+                            data.lyrics.offset_label(),
                             lines.source.label()
                         ),
-                        _ => format!("LRCLIB search · {:+} ms offset", data.lyrics.offset_ms),
+                        _ => format!("LRCLIB search · {}", data.lyrics.offset_label()),
                     };
                     ui::text(frame, row(body, 0), &options, subdued, false);
                     ui::chrome::rule(frame, row(body, 1), color);
@@ -386,16 +393,21 @@ impl Launcher {
                         );
                     }
                     Status::Ready(lines) => {
-                        let current = preview.state.snapshot().and_then(|track| {
-                            lines.current(data.lyrics.position(track.position(preview.now)))
-                        });
-                        if data.lyrics.view == crate::lyrics::View::Karaoke
-                            && lines.synced()
+                        let position = preview
+                            .state
+                            .snapshot()
+                            .map(|snapshot| data.lyrics.position(snapshot.position(preview.now)));
+                        let current = position.and_then(|position| lines.current(position));
+                        if matches!(
+                            data.lyrics.view,
+                            crate::lyrics::View::Karaoke | crate::lyrics::View::Compact
+                        ) && lines.synced()
                             && data.lyrics.manual.is_none()
                         {
                             let index = current.unwrap_or(0);
-                            let mut y = body.height / 3;
-                            for i in index.saturating_sub(1)
+                            let before = usize::from(body.height >= 4);
+                            let mut y = body.height.saturating_sub(3) / 3;
+                            for i in index.saturating_sub(before)
                                 ..=(index + 1).min(lines.rows.len().saturating_sub(1))
                             {
                                 let Some(text) = lines.rows.get(i) else { break };
@@ -408,17 +420,39 @@ impl Launcher {
                                         0.4,
                                     ))
                                 };
-                                for line in lyric_rows(text, usize::from(body.width)) {
+                                let word = (data.lyrics.view == crate::lyrics::View::Karaoke
+                                    && current == Some(i))
+                                .then(|| position.and_then(|position| lines.word_at(i, position)))
+                                .flatten();
+                                let limit = if i < index {
+                                    1
+                                } else {
+                                    usize::from(body.height.saturating_sub(y))
+                                };
+                                for line in lyric_rows(text, usize::from(body.width)).take(limit) {
                                     if y >= body.height {
                                         break;
                                     }
-                                    ui::text(
-                                        frame,
-                                        row(body, y),
-                                        line,
-                                        style,
-                                        !data.lyrics.left_aligned,
-                                    );
+                                    let target = row(body, y);
+                                    if let Some(word) = &word {
+                                        karaoke_word(
+                                            frame,
+                                            target,
+                                            text,
+                                            line,
+                                            word,
+                                            color,
+                                            !data.lyrics.left_aligned,
+                                        );
+                                    } else {
+                                        ui::text(
+                                            frame,
+                                            target,
+                                            line,
+                                            style,
+                                            !data.lyrics.left_aligned,
+                                        );
+                                    }
                                     y += 1;
                                 }
                             }
@@ -540,369 +574,59 @@ impl Launcher {
                 }
             }
             Page::History if self.tool_tab == 6 => {
-                ui::chrome::heading(frame, row(area, 0), "LAST.FM   /   REMOTE DATA", color);
-                if let Some(status) = &data.lastfm {
-                    ui::text(frame, row(area, 1), &status.label, subdued, false);
-                    if let Some(charts) = &status.dashboard {
-                        ui::text(
-                            frame,
-                            row(area, 2),
-                            &format!("{} · {} scrobbles", charts.name, charts.totals),
-                            strong,
-                            false,
-                        );
-                        let columns = area.width >= 72;
-                        let width = if columns {
-                            (area.width - 2) / 2
-                        } else {
-                            area.width
-                        };
-                        let height = if columns {
-                            area.height.saturating_sub(5) / 2
-                        } else {
-                            area.height.saturating_sub(4) / 4
-                        };
-                        for (index, (title, entries)) in
-                            ["Top tracks", "Top artists", "Top albums", "Recent tracks"]
-                                .into_iter()
-                                .zip(&charts.lists)
-                                .enumerate()
-                        {
-                            let index = index as u16;
-                            let (column, band) = if columns {
-                                (index % 2, index / 2)
-                            } else {
-                                (0, index)
-                            };
-                            let part = Rect::new(
-                                area.x + column * (width + 2),
-                                (area.y + 4 + band * height).min(area.bottom()),
-                                width,
-                                height,
-                            );
-                            ui::chrome::heading(frame, row(part, 0), title, color);
-                            for (row_index, value) in entries
-                                .iter()
-                                .take(height.saturating_sub(1) as usize)
-                                .enumerate()
-                            {
-                                ui::text(
-                                    frame,
-                                    row(part, row_index as u16 + 1),
-                                    value,
-                                    subdued,
-                                    false,
-                                );
-                            }
-                        }
-                    } else {
-                        ui::text(
-                            frame,
-                            row(area, 3),
-                            "F fetches profile, charts and recent scrobbles",
-                            subdued,
-                            false,
-                        );
-                    }
-                } else {
-                    ui::text(
-                        frame,
-                        row(area, 1),
-                        "Enable Last.fm in Settings → Last.fm",
-                        subdued,
-                        false,
-                    );
-                }
+                self.remote_history(frame, area, data, cfg, color)
             }
-            Page::History if self.tool_tab == 8 => {
-                ui::chrome::heading(frame, row(area, 0), "SAVED SONGS  /  LOCAL", color);
-                if data.favorites.is_empty() {
-                    ui::text(
-                        frame,
-                        row(area, 2),
-                        "Use Toggle song favorite in the command palette.",
-                        subdued,
-                        false,
-                    );
-                } else {
-                    items(
-                        frame,
-                        below(area, 2),
-                        data.favorites,
-                        self.selected,
-                        true,
-                        color,
-                    );
-                }
-            }
-            Page::History => {
-                let width = area.width.min(104);
-                let area = Rect {
-                    x: area.x + (area.width - width) / 2,
-                    width,
-                    ..area
-                };
-                let report = data.history.get(self.history_period);
-                let tab = [
-                    "Overview",
-                    "Top tracks",
-                    "Top artists",
-                    "Top albums",
-                    "Activity",
-                    "Recent activity",
-                    "Last.fm",
-                    "Most played",
-                ][self.tool_tab.min(7)];
-                ui::chrome::heading(
-                    frame,
-                    row(area, 0),
-                    &format!("LOCAL  /  {tab}  /  {}", self.history_period.label()),
-                    color,
-                );
-                ui::text(
-                    frame,
-                    row(area, 1),
-                    &format!(
-                        "{} listening  ·  {} unique tracks  ·  {} recorded starts  ·  Recording {}",
-                        duration(report.total_ms),
-                        report.unique_tracks,
-                        report.starts,
-                        if cfg.history.enabled { "on" } else { "off" }
-                    ),
-                    subdued,
-                    false,
-                );
-                let comparison = report.previous_ms.map_or(String::new(), |ms| {
-                    format!("  ·  Previous period {}", duration(ms))
-                });
-                ui::text(
-                    frame,
-                    row(area, 2),
-                    &format!(
-                        "{}-day streak  ·  Best {} days{comparison}",
-                        report.streak, report.longest_streak
-                    ),
-                    subdued,
-                    false,
-                );
-                let body = below(area, 4);
-                if report.total_ms == 0 {
-                    ui::text(
-                        frame,
-                        row(body, 0),
-                        "No listening activity in this period",
-                        strong,
-                        false,
-                    );
-                    ui::text(
-                        frame,
-                        row(body, 1),
-                        if cfg.history.enabled {
-                            "Listening activity appears here after playback is recorded."
-                        } else {
-                            "Press T to start local recording. F opens Last.fm charts."
-                        },
-                        subdued,
-                        false,
-                    );
-                    return;
-                }
-                match self.tool_tab {
-                    0 | 4 => activity(frame, body, report, color, self.tool_tab == 0),
-                    7 => ranked(frame, body, &report.favorites, self.selected, color, true),
-                    1..=3 => {
-                        let values = match self.tool_tab {
-                            1 => &report.tracks,
-                            2 => &report.artists,
-                            _ => &report.albums,
-                        };
-                        ranked(frame, body, values, self.selected, color, false);
-                    }
-                    _ => {
-                        let lines: Vec<_> = report
-                            .recent
-                            .iter()
-                            .map(|entry| {
-                                format!(
-                                    "{}   {}   {} · {}{}",
-                                    entry.date,
-                                    duration(entry.listened_ms),
-                                    entry.title,
-                                    entry.artist,
-                                    if entry.album.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" · {}", entry.album)
-                                    }
-                                )
-                            })
-                            .collect();
-                        items(
-                            frame,
-                            body,
-                            &lines,
-                            self.selected.min(lines.len().saturating_sub(1)),
-                            true,
-                            color,
-                        );
-                    }
-                }
-            }
+            Page::History => self.local_history(frame, area, data, color),
             _ => {}
         }
     }
 }
 
-fn ranked(
+fn karaoke_word(
     frame: &mut Frame<'_>,
     area: Rect,
-    ranks: &[(String, u64)],
-    selected: usize,
+    text: &str,
+    line: &str,
+    word: &std::ops::Range<usize>,
     theme: Theme,
-    play_counts: bool,
+    centered: bool,
 ) {
-    let max = ranks.first().map_or(1, |(_, value)| (*value).max(1));
-    let bars = if area.width >= 36 {
-        (area.width / 3).min(34)
-    } else {
-        0
+    use ratatui::{
+        text::{Line, Span},
+        widgets::Paragraph,
     };
-    let label = area.width.saturating_sub(bars + u16::from(bars > 0) * 2);
-    let offset = selected
-        .min(ranks.len().saturating_sub(1))
-        .saturating_sub(area.height.saturating_sub(1) as usize);
-    for (index, (name, time)) in ranks
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(area.height as usize)
-    {
-        let y = (index - offset) as u16;
-        let line = row(area, y);
-        let style = if index == selected {
-            ui::chrome::selection(theme)
+    if area.is_empty() || line.is_empty() {
+        return;
+    }
+    // Wrapping slices the original string at grapheme boundaries.
+    let position = line.as_ptr() as usize - text.as_ptr() as usize;
+    let start = word.start.saturating_sub(position).min(line.len());
+    let end = word.end.saturating_sub(position).min(line.len());
+    let (start, end) =
+        if start == end || !line.is_char_boundary(start) || !line.is_char_boundary(end) {
+            (0, 0)
         } else {
-            Style::default().fg(theme.title)
+            (start, end)
         };
-        if index == selected {
-            frame.render_widget(ratatui::widgets::Block::new().style(style), line);
-        }
-        ui::text(
-            frame,
-            Rect {
-                width: label,
-                ..line
-            },
-            &format!(
-                "{:02}  {}  {name}",
-                index + 1,
-                if play_counts {
-                    format!("{time} plays")
-                } else {
-                    duration(*time)
-                }
-            ),
-            style,
-            false,
-        );
-        if bars > 0 {
-            let length =
-                ((u128::from(*time) * u128::from(bars)).div_ceil(u128::from(max))) as usize;
-            ui::text(
-                frame,
-                Rect::new(line.right() - bars, line.y, bars, 1),
-                &"▰".repeat(length),
-                Style::default().fg(theme.accent),
-                false,
-            );
-        }
-    }
-}
-
-fn activity(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    report: &crate::history::Summary,
-    theme: Theme,
-    overview: bool,
-) {
-    let mut chart = area;
-    if overview && area.width >= 75 {
-        let width = area.width / 2;
-        let left = Rect { width, ..area };
-        ui::chrome::heading(frame, row(left, 0), "TOP ARTISTS", theme);
-        ranked(frame, below(left, 2), &report.artists, 0, theme, false);
-        chart = Rect::new(
-            area.x + width + 3,
-            area.y,
-            area.width - width - 3,
-            area.height,
-        );
-    }
-    ui::chrome::heading(frame, row(chart, 0), "LISTENING BY HOUR", theme);
-    if chart.height >= 5 && chart.width >= 12 {
-        let plot = Rect {
-            height: chart.height.saturating_sub(2).min(4),
-            ..below(chart, 1)
-        };
-        frame.render_widget(
-            ratatui::widgets::Sparkline::default()
-                .data(report.hours)
-                .style(Style::default().fg(theme.accent)),
-            plot,
-        );
-        let clock = format!(
-            "00:00{}23:00",
-            " ".repeat(chart.width.saturating_sub(10).min(94) as usize)
-        );
-        ui::text(
-            frame,
-            row(chart, plot.height + 1),
-            &clock,
-            Style::default().fg(theme.artist),
-            false,
-        );
-        let calendar = below(chart, plot.height + 4);
-        ui::chrome::heading(frame, row(calendar, 0), "ACTIVITY CALENDAR", theme);
-        let today = chrono::Local::now().date_naive();
-        let max = report
-            .activity
-            .iter()
-            .map(|(_, time)| *time)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        for week in 0..5u16 {
-            let Some(start) = today.checked_sub_days(chrono::Days::new(u64::from(34 - week * 7)))
-            else {
-                continue;
-            };
-            let mut line = start.format("%d %b  ").to_string();
-            for cell in 0..7u64 {
-                let day = start
-                    .checked_add_days(chrono::Days::new(cell))
-                    .unwrap_or(start);
-                let value = report
-                    .activity
-                    .iter()
-                    .find(|(date, _)| *date == day)
-                    .map_or(0, |(_, time)| *time);
-                let bucket = (u128::from(value) * 4).div_ceil(u128::from(max)).min(4) as usize;
-                line.push(['·', '░', '▒', '▓', '█'][bucket]);
-                line.push(' ');
-            }
-            ui::text(
-                frame,
-                row(calendar, week + 1),
-                &line,
-                Style::default().fg(theme.accent),
-                false,
-            );
-        }
-    }
+    let base = Style::default().fg(theme.title).bold();
+    let active = Style::default().fg(theme.lyric_active).bold().underlined();
+    let line = Line::from(vec![
+        Span::styled(&line[..start], base),
+        Span::styled(&line[start..end], active),
+        Span::styled(&line[end..], base),
+    ]);
+    frame.render_widget(
+        Paragraph::new(if centered { line.centered() } else { line }),
+        area,
+    );
 }
 
 fn lyric_rows(text: &str, width: usize) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .flat_map(move |line| wrap_lyric_line(line, width))
+}
+
+fn wrap_lyric_line(text: &str, width: usize) -> impl Iterator<Item = &str> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
 
@@ -937,11 +661,11 @@ fn lyric_rows(text: &str, width: usize) -> impl Iterator<Item = &str> {
     })
 }
 
-fn duration(ms: u64) -> String {
+pub(super) fn duration(ms: u64) -> String {
     let sec = ms / 1000;
     if sec >= 3600 {
         format!("{}h {:02}m", sec / 3600, sec / 60 % 60)
     } else {
-        format!("{:02}:{:02}", sec / 60, sec % 60)
+        format!("{}m {:02}s", sec / 60, sec % 60)
     }
 }

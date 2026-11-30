@@ -21,6 +21,13 @@ pub fn selection(theme: Theme) -> Style {
     }
 }
 
+pub fn key_style(theme: Theme) -> Style {
+    selection(Theme {
+        selection: theme.keycap,
+        ..theme
+    })
+}
+
 pub fn heading(frame: &mut Frame<'_>, area: Rect, text: &str, theme: Theme) {
     super::text(
         frame,
@@ -92,13 +99,7 @@ pub fn keycaps<'a, T: Copy>(
             spans.push(Span::raw("  "));
         }
         used += gap;
-        spans.push(Span::styled(
-            format!(" {key} "),
-            selection(Theme {
-                selection: theme.keycap,
-                ..theme
-            }),
-        ));
+        spans.push(Span::styled(format!(" {key} "), key_style(theme)));
         spans.push(Span::styled(
             format!(" {label}"),
             Style::default().fg(theme.title),

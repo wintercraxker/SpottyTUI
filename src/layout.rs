@@ -7,6 +7,16 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiniLayout {
+    #[default]
+    Auto,
+    Horizontal,
+    Compact,
+    Lyrics,
+}
+
 pub struct Layout {
     pub panel: Rect,
     pub border: bool,
@@ -27,6 +37,7 @@ pub struct Layout {
 pub struct Options<'a> {
     pub settings: &'a Settings,
     pub view: View,
+    pub mini: MiniLayout,
     pub borders: bool,
     pub heading: bool,
     pub album: bool,
@@ -43,7 +54,12 @@ pub struct Options<'a> {
 
 pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
     let settings = options.settings;
-    if options.view == View::CompactBar && options.order.is_none() {
+    let mini = options.view == View::Mini;
+    let mini_lyrics = mini && options.mini == MiniLayout::Lyrics;
+    let narrow_mini = mini && (screen.width < 42 || screen.height < 7);
+    let compact_mini =
+        mini && (options.mini == MiniLayout::Compact || (narrow_mini && !mini_lyrics));
+    if options.order.is_none() && (options.view == View::CompactBar || compact_mini) {
         return compact(screen, &options);
     }
     let panel_width = player_width(screen.width, settings, options.view);
@@ -83,7 +99,10 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
     let album = reserve(options.album && enabled(Component::Album, true));
     let volume = reserve(enabled(Component::Volume, false));
     let info = reserve(enabled(Component::Player, false));
-    let lyrics = reserve(options.show_lyrics && enabled(Component::Lyrics, false));
+    let lyrics = reserve(options.show_lyrics && enabled(Component::Lyrics, mini_lyrics));
+    let lyric_context = lyrics && mini_lyrics && !explicit && screen.height >= 10;
+    let lyric_extra = u16::from(reserve(lyric_context && height >= 8))
+        + u16::from(reserve(lyric_context && height >= 8));
     let chart_controls = reserve(explicit && controls && width >= 9);
     let heading = reserve(!explicit && options.heading && width >= 11);
     let progress_row = explicit && progress;
@@ -108,7 +127,8 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
     .into_iter()
     .map(u16::from)
     .sum::<u16>()
-        + metadata_gap;
+        + metadata_gap
+        + lyric_extra;
     let progress = progress && !explicit;
     let aspect = options.cell_aspect.clamp(0.25, 8.0);
     let scale = settings.artwork_max_width;
@@ -117,6 +137,7 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
             scale.min((width * 2 / 5).max(12))
         }
         ArtworkSize::Auto(_) if options.view == View::Focus => scale.min(width.saturating_sub(2)),
+        ArtworkSize::Auto(_) if options.view == View::Mini => scale.min(12),
         ArtworkSize::Auto(_) => scale,
         ArtworkSize::Columns(columns) => columns.min(settings.artwork_max_width),
     };
@@ -124,14 +145,18 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
     let progress_gap = u16::from(progress && height > details_height.saturating_add(2));
     let mut art = Rect::default();
     let mut horizontal = false;
-    if options.artwork && enabled(Component::Artwork, options.view.has_cover()) {
-        let fits_side_by_side = match settings.orientation {
-            Orientation::Auto => width >= 33,
-            Orientation::Horizontal => width >= 29,
-            Orientation::Vertical => false,
+    if options.artwork
+        && !narrow_mini
+        && !mini_lyrics
+        && enabled(Component::Artwork, options.view.has_cover())
+    {
+        let fits_side_by_side = match (options.mini, mini, settings.orientation) {
+            (MiniLayout::Horizontal, true, _) | (_, _, Orientation::Horizontal) => width >= 29,
+            (_, _, Orientation::Auto) => width >= 33,
+            (_, _, Orientation::Vertical) => false,
         };
         if (explicit
-            || matches!(options.view, View::Classic | View::Spectrum)
+            || matches!(options.view, View::Classic | View::Spectrum | View::Mini)
             || settings.orientation == Orientation::Horizontal)
             && fits_side_by_side
         {
@@ -234,6 +259,7 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
         Component::Artist,
         Component::Album,
         Component::Status,
+        Component::Lyrics,
     ]) {
         match component {
             Component::Title => result.title = next(title),
@@ -242,7 +268,13 @@ pub fn calculate(screen: Rect, options: Options<'_>) -> Layout {
             Component::Status => result.status = next(status),
             Component::Volume => result.volume = next(volume),
             Component::Player => result.player = next(info),
-            Component::Lyrics => result.lyric = next(lyrics),
+            Component::Lyrics => {
+                result.lyric = next(lyrics);
+                for _ in 0..lyric_extra {
+                    next(true);
+                }
+                result.lyric.height += lyric_extra;
+            }
             Component::Progress => result.progress = next(progress_row),
             Component::Controls => result.shortcuts = next(chart_controls),
             Component::Visualizer | Component::Artwork => {}
@@ -360,11 +392,35 @@ fn square(columns: u16, rows: u16, aspect: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mini_adapts_without_overlapping_lyrics_or_artwork() {
+        let settings = Settings::default();
+        let wide = Rect::new(0, 0, 60, 16);
+        let narrow = Rect::new(0, 0, 31, 4);
+        let auto = calculate(wide, options(&settings, View::Mini, 2.0));
+        assert!(auto.horizontal);
+        assert!(!auto.artwork.is_empty());
+
+        let compact = calculate(narrow, options(&settings, View::Mini, 2.0));
+        assert!(compact.artwork.is_empty());
+        assert!(!compact.progress.is_empty());
+        assert!(!compact.shortcuts.is_empty());
+
+        let mut mini = options(&settings, View::Mini, 2.0);
+        mini.mini = MiniLayout::Lyrics;
+        mini.show_lyrics = true;
+        let lyrics = calculate(wide, mini);
+        assert_eq!(lyrics.lyric.height, 3);
+        assert!(lyrics.artwork.is_empty());
+        assert!(!lyrics.lyric.intersects(lyrics.progress));
+        assert!(!lyrics.lyric.intersects(lyrics.status));
+    }
 
     fn options(settings: &Settings, view: View, cell_aspect: f32) -> Options<'_> {
         Options {
             settings,
             view,
+            mini: MiniLayout::Auto,
             borders: true,
             heading: true,
             album: true,
@@ -459,7 +515,7 @@ mod tests {
                             );
                         }
                         assert_eq!(g.title.is_empty(), width == 0 || height == 0);
-                        if view == View::Mini {
+                        if view == View::Mini && (width < 42 || height < 7) {
                             assert!(g.artwork.is_empty());
                         }
                         if !g.artwork.is_empty() {

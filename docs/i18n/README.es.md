@@ -82,7 +82,7 @@ Descarga el archivo comprimido de Linux x86_64, el instalador o el paquete de Ar
 Descarga y revisa `install.sh` de la última versión y, a continuación, ejecuta:
 
 ```sh
-sh install.sh --version v0.14.0
+sh install.sh --version v0.15.0
 ```
 
 El instalador verifica las sumas SHA-256 antes de reemplazar archivos y conserva tu configuración y tu historial de escucha.
@@ -102,7 +102,7 @@ tar -xzf spotty-tui-linux-x86_64.tar.gz
 Descarga el paquete de Arch Linux entre los archivos adjuntos de la versión:
 
 ```sh
-sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./spotty-tui-0.15.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Instalación con Cargo
@@ -110,7 +110,7 @@ sudo pacman -U ./spotty-tui-0.14.0-1-x86_64.pkg.tar.zst
 Instala directamente desde la versión etiquetada:
 
 ```sh
-cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.14.0
+cargo install --locked --git https://github.com/wintercraxker/SpottyTUI --tag v0.15.0
 ```
 
 ### Instalación desde el código fuente

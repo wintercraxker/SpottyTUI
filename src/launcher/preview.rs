@@ -23,7 +23,7 @@ pub struct Preview<'a> {
     pub now: Instant,
     pub active_theme: &'a str,
     pub audio: &'a crate::visualizer::Feed,
-    pub lyric: Option<&'a str>,
+    pub lyric: [Option<&'a str>; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -242,10 +242,17 @@ impl<'a> Preview<'a> {
             theme: colors,
             now: self.now,
             explicit: opts.components.is_some(),
-            lyric: self.lyric.or_else(|| {
-                (opts.component(crate::config::Component::Lyrics, false))
-                    .then_some("Lyrics appear with a matching track")
-            }),
+            lyric: if self.lyric[1].is_some() {
+                self.lyric
+            } else if opts.component(
+                crate::config::Component::Lyrics,
+                view == View::Mini
+                    && config.general.mini_layout == crate::layout::MiniLayout::Lyrics,
+            ) {
+                [None, Some("Waiting for synced lyrics"), None]
+            } else {
+                [None; 3]
+            },
         };
         let show_cover = config.artwork.enabled && state.snapshot().is_some();
         let audio_options = &config.visualizer;
