@@ -67,7 +67,7 @@ fn latest(releases: Vec<Release>, prerelease: bool) -> Option<Version> {
 }
 
 async fn fetch(prerelease: bool) -> Result<Option<Version>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())

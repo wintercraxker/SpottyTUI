@@ -12,8 +12,7 @@ pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_SIDE: u32 = 512;
 
 pub fn client() -> Result<Client> {
-    // Install ring before reqwest initializes its Rustls connector.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     Ok(Client::builder()
         .timeout(Duration::from_secs(8))
         .connect_timeout(Duration::from_secs(3))
